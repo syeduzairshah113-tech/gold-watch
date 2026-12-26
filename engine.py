@@ -62,7 +62,10 @@ def rss(raw):
         yield html.unescape(g('title')),g('link'),t
 def news(old):
     got=[]
-    for q,_ in FEEDS:
+    slot=NOW.minute//15%2
+    for i,(q,_) in enumerate(FEEDS):
+        if old and i%2!=slot: continue
+        if got: time.sleep(3)
         try:
             for t,u,ts in rss(get('https://news.google.com/rss/search?'+urllib.parse.urlencode({'q':q+' when:1d','hl':'en-US','gl':'US','ceid':'US:en'}))): got.append((t,u,ts,''))
         except Exception as e: LOG.append('news feed: '+str(e)[:80])
@@ -174,11 +177,11 @@ def main():
     if not C: 
         try: C={k:v for k,v in json.load(open(HERE+'/seed.json')).items() if k!='events'}
         except Exception: pass
-    fresh=not shut or not old
+    manual=os.environ.get('GITHUB_EVENT_NAME','') in('push','workflow_dispatch');fresh=not shut or not old or manual;hourly=hourly or manual;got=False
     if fresh:
         for k,n in(('15min',200),('1h',300),('4h',400),('1day',400)):
             if k=='1day' and not hourly: continue
-            try: C[k]=merge(C.get(k) or [],series(k,n if len(C.get(k) or [])<150 else 30))
+            try: C[k]=merge(C.get(k) or [],series(k,n));got=got or k=='1day'
             except Exception as e:
                 LOG.append('Twelve Data key is missing or wrong, so prices are not live' if '401' in str(e) or not KEY else k+': '+str(e)[:140])
                 if '401' in str(e) or not KEY: break
@@ -199,6 +202,6 @@ def main():
     msg+=[f"{e['name']} comes out within 30 minutes. {e['why']}" for e in soon]
     if msg: tell('Gold Watch\n'+'\n'.join(msg[:6]))
     chg=[dict(at=iso(NOW),text=t,price=A['price']) for t in msg]+chg
-    out=dict(dayAt=NOW.timestamp() if hourly and fresh else old.get('dayAt') or 0,at=iso(NOW),closed=shut,view=A,candles=C,basket=bk,news=N,events=E,changes=chg[:40],warned=[e['at'] for e in soon]+(old.get('warned') or [])[:20],tested=M['tested'],problems=LOG)
+    out=dict(dayAt=NOW.timestamp() if got else old.get('dayAt') or 0,at=iso(NOW),closed=shut,view=A,candles=C,basket=bk,news=N,events=E,changes=chg[:40],warned=[e['at'] for e in soon]+(old.get('warned') or [])[:20],tested=M['tested'],problems=LOG)
     json.dump(out,open(HERE+'/site/data.json','w'),separators=(',',':'));print(A['price'],A['bias'],A['headline'],len(N),'news',len(E),'events',LOG)
 if __name__=='__main__': main()
