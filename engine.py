@@ -3,6 +3,7 @@ Reads prices, free news feeds and the economic calendar, runs a small model trai
 import os,sys,json,math,re,html,time,hashlib,datetime as dt,urllib.request,urllib.parse,xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from core import *
+import ai
 HERE=os.path.dirname(os.path.abspath(__file__));KEY=os.environ.get('TWELVE_DATA_KEY','');SITE=os.environ.get('SITE_URL','').rstrip('/')
 NOW=dt.datetime.now(UTC);iso=lambda t:t.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ');M=json.load(open(HERE+'/model.json'));LOG=[]
 def get(u,t=25):
@@ -14,7 +15,7 @@ def td(path,**q):
 def series(k,n):
     v=td('time_series',symbol='XAU/USD',interval=k,outputsize=n,timezone='Australia/Sydney')['values']
     return clean([[x['datetime'],x['open'],x['high'],x['low'],x['close']] for x in v],k=='1day')
-def merge(a,b,n=400):
+def merge(a,b,n=500):
     m={x[0]:x for x in a};m.update({x[0]:x for x in b});return [m[k] for k in sorted(m)][-n:]
 def prob(m,x):
     z=[(a-u)/s*w for a,u,s,w in zip(x,m['mu'],m['sd'],m['w'])];return 1/(1+math.exp(-(sum(z)+m['b']))),z
@@ -74,7 +75,7 @@ def news(old):
     except Exception as e: LOG.append('fed feed: '+str(e)[:80])
     items=[n for n in old if (NOW-dt.datetime.fromisoformat(n['ts'].replace('Z','+00:00'))).total_seconds()<4*86400 and (n['cat']=='Speech' or (not JUNK.search(n['title']) and KEEP.search(n['title'])))]
     for n in items:
-        if n['cat']!='Speech': n.update(judge(n['title']))
+        if n['cat']!='Speech' and not n.get('ai'): n.update(judge(n['title']))
     seen=[toks(n['title']) for n in items]
     for t,u,ts,s in sorted(got,key=lambda x:x[2],reverse=True):
         src=''
@@ -117,7 +118,7 @@ def reasons(z,x,m):
         n=F[i]
         if n in PH and abs(z[i])>.04: R.append(('+' if z[i]>0 else '-')+' '+PH[n][0 if (x[i]-m['mu'][i])>0 else 1])
     return R[:2]
-def levels(B,day,p,lim):
+def levels(B,day,p,lim,tf='H4 '):
     c=Ctx(B);n=len(B);out=[]
     for l in find(B,c.A):
         d=l['d'];away=touch=0;dead=False
@@ -128,31 +129,67 @@ def levels(B,day,p,lim):
             elif (b[3]<=l['near'] if d>0 else b[2]>=l['near']): touch+=1;away=0
         if dead or d*(p-l['near'])<0 or abs(p-l['near'])>lim: continue
         x=feats(c,l,n-1,touch+1,0,day);q,z=prob(M['hold'],x);lo,hi=sorted((l['near'],l['far']))
-        out.append(dict(side='support' if d>0 else 'resistance',near=round(l['near'],1),lo=round(lo,1),hi=round(hi,1),kind=('Daily ' if day else 'H4 ')+(('demand' if d>0 else 'supply') if l['z'] else ('swing low' if d>0 else 'swing high')),hold=round(min(.45,max(.18,q))*100),touch=touch,why=reasons(z,x,M['hold'])))
+        out.append(dict(away=int(bool(away)),side='support' if d>0 else 'resistance',near=round(l['near'],1),lo=round(lo,1),hi=round(hi,1),t=l['t'],z=l['z'],tf='D' if day else tf.strip(),kind=('Daily ' if day else tf)+(('demand' if d>0 else 'supply') if l['z'] else ('swing low' if d>0 else 'swing high')),hold=round(min(.45,max(.18,q))*100),touch=touch,why=[w for w in reasons(z,x,M['hold']) if tf=='H4 ' or '4-hour' not in w]))
     return out
-def pick(L,p,gap):
+def pick(L,p,gap,k=4):
     R=[]
     for s in('resistance','support'):
         o=[]
         for l in sorted((l for l in L if l['side']==s),key=lambda l:(abs(p-l['near']),-(l['hi']-l['lo']))):
-            if len(o)<4 and all(abs(l['near']-q['near'])>gap for q in o): o.append(l)
+            if len(o)<k and all(abs(l['near']-q['near'])>gap for q in o): o.append(l)
         R+=o[::-1] if s=='resistance' else o
     return R
+SEEN={1:(227,53),-1:(272,44),0:(264,41)}
+def ideas(B,L,p,v,aD,old):
+    """Areas where selling or buying could show up: 1-hour supply and demand. Each one is followed until it wins, loses or expires.
+    Same rules as the test on 2023-2026: touch, then a 1-hour candle closing back out within three candles, stop behind the zone, target 1R."""
+    done=[b for b in B if b[0]+3600<=NOW.timestamp()];A=dict(zip([b[0] for b in B],atr(B)));keep=[]
+    for q in old:
+        if q['state'] in('waiting','touched','confirmed'):
+            s=dict(q,state='waiting');d=1 if q['side']=='buy' else -1;far=q['lo'] if d>0 else q['hi'];near=q['hi'] if d>0 else q['lo'];tch=None;ext=near
+            for b in done:
+                if b[0]<q['made']: continue
+                a=A[b[0]]
+                if s['state'] in('waiting','touched'):
+                    if tch is None and not(b[3]<=near if d>0 else b[2]>=near): continue
+                    if tch is None: tch=0;s.update(state='touched',touchAt=b[0])
+                    tch+=1;ext=min(ext,b[3]) if d>0 else max(ext,b[2])
+                    if d*(b[4]-far)<0: s.update(state='broken',endAt=b[0]);break
+                    if d*(b[4]-near)>0 and d*(b[4]-b[1])>0:
+                        st=(min(ext,far) if d>0 else max(ext,far))-d*.1*a;s.update(state='confirmed',okAt=b[0],entry=round(b[4],1),stop=round(st,1),target=round(2*b[4]-st,1))
+                    elif tch>=3: s.update(state='expired',endAt=b[0]);break
+                elif (b[3]<=s['stop'] if d>0 else b[2]>=s['stop']): s.update(state='lost',endAt=b[0]);break
+                elif (b[2]>=s['target'] if d>0 else b[3]<=s['target']): s.update(state='won',endAt=b[0]);break
+            q=s
+        keep.append(q)
+    live=[q for q in keep if q['state'] in('touched','confirmed')];past=[q for q in keep if q['state'] in('won','lost','broken','expired')];new=[]
+    for side,d in(('sell',-1),('buy',1)):
+        o=[q for q in live if q['side']==side]
+        for l in sorted((l for l in L if l['z'] and l['away'] and l['side']==('support' if d>0 else 'resistance') and abs(p-l['near'])<1.5*aD),key=lambda l:abs(p-l['near'])/aD*10-l['hold']):
+            if len(o)>=2: break
+            if any(l['lo']<=q['hi'] and l['hi']>=q['lo'] for q in o) or any(q['id']==f"{side}{l['t']}" for q in past): continue
+            w=next((q for q in keep if q['id']==f"{side}{l['t']}"),None)
+            o.append(dict(id=f"{side}{l['t']}",side=side,lo=l['lo'],hi=l['hi'],t=l['t'],hold=l['hold'],trend=d*v,state='waiting',made=w['made'] if w else int(NOW.timestamp())//3600*3600))
+        new+=[dict(q,trend=d*v) if q['state']=='waiting' else q for q in o]
+    for q in new: q['seen']=SEEN[q['trend']]
+    return new+sorted(past,key=lambda q:-q.get('endAt',0))[:20]
 def trend(B):
     a,b,x=ema(B,50)[-1],ema(B,200)[-1],B[-1][4];return 'Up' if x>a>b else 'Down' if x<a<b else 'Mixed'
 ODDS={'Up':{'hot':[31,44,25,734],'calm':[31,45,24,1911],'cold':[38,38,24,136]},'Down':{'hot':[34,37,29,65],'calm':[24,51,25,741],'cold':[32,44,24,207]},'Mixed':{'hot':[25,50,25,210],'calm':[27,49,24,1321],'cold':[25,52,23,369]}}
-fm=lambda v:f'{v:,.0f}'
-def analyse(C,N,E,bk):
+fm=lambda v:f'{math.floor(v+.5):,}'
+def analyse(C,N,E,bk,old=()):
     D,H,h1=C['1day'],C['4h'],C.get('1h') or C['4h'];p=max((C[k][-1] for k in('4h','1h','15min') if C.get(k)),key=lambda b:b[0])[4]
     aD,aH=atr(D)[-1],atr(H)[-1];T={k:trend(C[k]) for k in('1day','4h','1h') if len(C.get(k) or [])>60};v={'Up':1,'Down':-1,'Mixed':0}
     d,h,o=v[T['1day']],v[T['4h']],v.get(T.get('1h'),0);sp=(H[-1][4]-H[-7][4])/aH;fast=abs(sp)>2.5;nl=lean(N)
     sc=2*d+h+.5*o+(.5 if nl>6 else -.5 if nl<-6 else 0);bias='bullish' if sc>=1.5 else 'bearish' if sc<=-1.5 else 'range'
-    L=pick(levels(D,1,p,6*aD)+levels(H,0,p,6*aD),p,.5*aH);S=[l for l in L if l['side']=='support'];R=[l for l in L if l['side']=='resistance'][::-1]
+    L=pick(levels(D,1,p,6*aD)+levels(H,0,p,6*aD),p,.5*aH);l1=levels(h1,0,p,2*aD,'H1 ') if C.get('1h') else [];L1=[l for l in pick(l1,p,.35*aH,3) if all(abs(l['near']-q['near'])>.2*aH for q in L)];I=ideas(h1,l1,p,h,aD,old) if C.get('1h') else [];S=[l for l in L if l['side']=='support'];R=[l for l in L if l['side']=='resistance'][::-1]
     big,_=prob(M['big'],dirfeats(Ctx(D),len(D)-1));m5=(D[-1][4]-D[-6][4])/aD;st='hot' if m5>1.5 else 'cold' if m5<-1.5 else 'calm';od=ODDS[T['1day']][st]
     head={(-1,-1):'Sellers control the daily and 4-hour trend',(1,1):'Buyers control the daily and 4-hour trend',(-1,0):'The big trend is down, price is pausing',(-1,1):'The big trend is down, this is only a bounce so far',(1,0):'The big trend is up, price is pausing',(1,-1):'The big trend is up, this is a pullback so far',(0,1):'No clear daily trend, short-term buyers lead',(0,-1):'No clear daily trend, short-term sellers lead',(0,0):'No clear trend, price is moving between levels'}[(d,h)]
     s=[]
     if S: s.append(f"Nearest support is {fm(S[0]['near'])}, with a {S[0]['hold']}% chance to hold.")
     if R: s.append(f"Nearest resistance is {fm(R[0]['near'])}, with {R[0]['hold']}%.")
+    for nm,g in(('resistance',[l for l in l1 if l['side']=='resistance']),('support',[l for l in l1 if l['side']=='support'])):
+        if g: q=min(g,key=lambda l:abs(p-l['near']));s.append(f"On the 1-hour chart the nearest {nm} is {fm(q['near'])} ({q['hold']}%).")
     if fast: s.append('Price is '+('falling' if sp<0 else 'rising')+' fast, so the next level in its path is more likely to break.')
     s.append('A bigger day than usual looks '+('likely' if big>.58 else 'unlikely' if big<.42 else 'about even')+f' ({round(big*100)}%).')
     s.append('News over the last day leans '+('in favour of gold.' if nl>3 else 'against gold.' if nl<-3 else 'neither way.'))
@@ -164,7 +201,18 @@ def analyse(C,N,E,bk):
     P=[('Daily trend',T['1day'],d),('4-hour trend',T['4h'],h),('1-hour trend',T.get('1h','Mixed'),o),('Speed',f'{abs(sp):.1f} times the normal 4-hour range over the last day',(1 if sp>1 else -1 if sp<-1 else 0)),('News balance',f'{nl:+.0f} (above +3 helps gold, below -3 hurts it)',(1 if nl>3 else -1 if nl<-3 else 0))]
     for k,nm,sg,g in(('UUP','US dollar fund',-1,'A rising dollar usually hurts gold.'),('TLT','US bond fund',1,'Falling bonds mean higher yields, which hurt gold.')):
         if k in bk: q=bk[k];P.append((nm,f'{q:+.2f}% last session. {g}',(sg if q>.15 else -sg if q<-.15 else 0)))
-    return dict(price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,scenarios=X,points=P,lean=nl)
+    return dict(price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,levels1=L1,ideas=I,scenarios=X,points=P,lean=nl)
+def facts(A,N,E):
+    F=[f"Gold price now: {fm(A['price'])}. Market is "+('closed for the weekend or a holiday.' if closed(NOW) else 'open.'),'Overall bias: '+A['bias']+'. '+A['headline']+'.','Trends: daily '+A['trend']['1day']+', 4-hour '+A['trend']['4h']+', 1-hour '+A['trend'].get('1h','Mixed')+'.',f"Normal daily range: {fm(A['atrD'])} dollars."]
+    for side,nm in(('resistance','Resistance'),('support','Support')):
+        for l in sorted((l for l in A['levels']+A['levels1'] if l['side']==side),key=lambda l:abs(l['near']-A['price']))[:3]: F.append(f"{nm} {fm(l['near'])} ({l['kind']}), {l['hold']}% chance to hold.")
+    for side in('sell','buy'):
+        g=[q for q in A['ideas'] if q['side']==side and q['state'] in('waiting','touched','confirmed')]
+        for q in g: F.append(f"Possible {side}ing area: {fm(q['lo'])} to {fm(q['hi'])}, {'with' if q['trend']>0 else 'against' if q['trend']<0 else 'without a clear'} 4-hour trend, status {q['state']}. It only counts after a 1-hour candle touches it and closes back {'below' if side=='sell' else 'above'} {fm(q['lo'] if side=='sell' else q['hi'])}. It is wrong if a 1-hour candle closes {'above' if side=='sell' else 'below'} {fm(q['hi'] if side=='sell' else q['lo'])}.")
+        if not g: F.append(f"No clear {side}ing area near price on the 1-hour chart.")
+    for n in [n for n in N if n['impact']>=3 and n['dir']!='flat'][:6]: F.append(f"News ({'helps' if n['dir']=='up' else 'hurts'} gold): {n['title'][:140]}")
+    for e in [e for e in E if e['impact']>=3][:3]: F.append(f"Coming up: {e['name']} on "+(dt.datetime.fromisoformat(e['at'].replace('Z','+00:00'))+dt.timedelta(hours=5)).strftime('%A %d %B %H:%M')+' Pakistan time.')
+    return '\n'.join(F)
 def tell(t):
     k,c=os.environ.get('TELEGRAM_TOKEN'),os.environ.get('TELEGRAM_CHAT')
     if not(k and c): return
@@ -179,7 +227,7 @@ def main():
         except Exception: pass
     manual=os.environ.get('GITHUB_EVENT_NAME','') in('push','workflow_dispatch');fresh=not shut or not old or manual;hourly=hourly or manual;got=False
     if fresh:
-        for k,n in(('15min',200),('1h',300),('4h',400),('1day',400)):
+        for k,n in(('15min',300),('1h',800),('4h',400),('1day',400)):
             if k=='1day' and not hourly: continue
             try: C[k]=merge(C.get(k) or [],series(k,n));got=got or k=='1day'
             except Exception as e:
@@ -189,19 +237,35 @@ def main():
             try:
                 for k,q in td('quote',symbol='UUP,TLT').items(): bk[k]=float(q['percent_change'])
             except Exception as e: LOG.append('dollar and bonds: '+str(e)[:100])
-    N=news(old.get('news') or []);E=calendar((old.get('events') or [])+[k for k in json.load(open(HERE+'/seed.json')).get('events',[]) if k['at'] not in {x['at'] for x in old.get('events') or []}])
+    N=news(old.get('news') or []);AI=ai.up();mark=[n for n in N if not n.get('ai') and n['cat']!='Speech'][:24]
+    if AI and mark:
+        res,er=ai.read([n['title'] for n in mark])
+        for n,x in zip(mark,res):
+            if x: n.update(dir=x[0],impact=x[1],why=x[2],ai=1)
+        if er: LOG.append('AI news: '+er)
+    E=calendar((old.get('events') or [])+[k for k in json.load(open(HERE+'/seed.json')).get('events',[]) if k['at'] not in {x['at'] for x in old.get('events') or []}])
     if not(C.get('4h') and C.get('1day')): sys.exit('No candles. Check TWELVE_DATA_KEY. '+'; '.join(LOG))
-    A=analyse(C,N,E,bk);chg=old.get('changes') or [];o=old.get('view') or {};msg=[]
+    A=analyse(C,N,E,bk,(old.get('view') or {}).get('ideas') or []);chg=old.get('changes') or [];o=old.get('view') or {};msg=[]
     if o.get('bias') and o['bias']!=A['bias']: msg.append(f"Bias changed from {o['bias']} to {A['bias']}. {A['headline']}.")
     for l in o.get('levels') or []:
         if l['side']=='support' and A['price']<l['lo'] or l['side']=='resistance' and A['price']>l['hi']: msg.append(f"{l['side'].capitalize()} {fm(l['near'])} broke. Gold is at {fm(A['price'])}.")
     if o and A['fast'] and not o.get('fast'): msg.append('Gold is moving fast, now at '+fm(A['price'])+'.')
+    was={q['id']:q['state'] for q in o.get('ideas') or []}
+    for q in A['ideas']:
+        z=f"{q['side'].capitalize()} zone {fm(q['lo'])} to {fm(q['hi'])}"
+        if was.get(q['id'],'waiting')!=q['state']:
+            t={'touched':'was reached. Wait for a 1-hour candle to close back out.','confirmed':f"was confirmed. Stop would be {q.get('stop')}, first target {q.get('target')}.",'won':'worked, first target reached.','lost':'failed, stop reached.','broken':'broke before it was confirmed.','expired':'was touched but never confirmed.'}.get(q['state'])
+            if t: msg.append(z+' '+t)
+    say=old.get('ai') or {}
+    if AI:
+        try: say=dict(ai.say(facts(A,N,E)),at=iso(NOW),name=ai.NAME)
+        except Exception as x: LOG.append('AI text: '+str(x)[:90])
     prev={n['id'] for n in old.get('news') or []}
     if old: msg+= [f"News ({n['cat']}, impact {n['impact']}/5): {n['title']}" for n in N if n['id'] not in prev and n['impact']>=4][:3]
     soon=[e for e in E if e['impact']>=5 and 0<(dt.datetime.fromisoformat(e['at'].replace('Z','+00:00'))-NOW).total_seconds()<=1800 and e['at'] not in(old.get('warned') or [])]
     msg+=[f"{e['name']} comes out within 30 minutes. {e['why']}" for e in soon]
     if msg: tell('Gold Watch\n'+'\n'.join(msg[:6]))
     chg=[dict(at=iso(NOW),text=t,price=A['price']) for t in msg]+chg
-    out=dict(dayAt=NOW.timestamp() if got else old.get('dayAt') or 0,at=iso(NOW),closed=shut,view=A,candles=C,basket=bk,news=N,events=E,changes=chg[:40],warned=[e['at'] for e in soon]+(old.get('warned') or [])[:20],tested=M['tested'],problems=LOG)
+    out=dict(ai=say,aiAt=NOW.timestamp() if AI else old.get('aiAt') or 0,dayAt=NOW.timestamp() if got else old.get('dayAt') or 0,at=iso(NOW),closed=shut,view=A,candles=C,basket=bk,news=N,events=E,changes=chg[:40],warned=[e['at'] for e in soon]+(old.get('warned') or [])[:20],tested=M['tested'],problems=LOG)
     json.dump(out,open(HERE+'/site/data.json','w'),separators=(',',':'));print(A['price'],A['bias'],A['headline'],len(N),'news',len(E),'events',LOG)
 if __name__=='__main__': main()
