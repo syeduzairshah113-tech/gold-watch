@@ -15,7 +15,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -26,8 +26,27 @@ jobs:
           python-version: '3.12'
       - id: pages
         uses: actions/configure-pages@v5
+      - id: plan
+        name: Does the AI need to run (about once an hour)
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          last=$(curl -s --max-time 20 "$SITE_URL/data.json" | python -c "import json,sys;print(int(json.load(sys.stdin).get('aiAt') or 0))" 2>/dev/null || echo 0)
+          if [ "$GITHUB_EVENT_NAME" != schedule ] || [ $(( $(date +%s) - last )) -gt 3000 ]; then echo "ai=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.plan.outputs.ai == '1'
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/llm
+          key: llm-qwen35-4b-q4km-1
+      - if: steps.plan.outputs.ai == '1'
+        run: bash ai.sh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: python engine.py
         env:
+          AI_URL: ${{ steps.plan.outputs.ai == '1' && 'http://127.0.0.1:8080' || '' }}
           TWELVE_DATA_KEY: ${{ secrets.TWELVE_DATA_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
@@ -35,5 +54,6 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      - run: sleep 8 # GitHub sometimes needs a moment to list the upload
       - id: deploy
         uses: actions/deploy-pages@v4

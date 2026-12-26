@@ -1,0 +1,25 @@
+name: Test the AI
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ai_test.py', '.github/workflows/ai-test.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/llm
+          key: llm-qwen35-4b-q4km-1
+      - run: bash ai.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python3 ai_test.py
+        env:
+          AI_URL: http://127.0.0.1:8080
+          AI_SECONDS: '900'
