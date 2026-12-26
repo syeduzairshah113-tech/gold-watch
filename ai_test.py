@@ -1,4 +1,4 @@
-"""Compares the open-source model with the hand-written rules on headlines labelled by hand. Run by the 'Test the AI' workflow."""
+"""Compares the open-source model with the hand-written rules on 40 headlines labelled by hand. Run by the 'Test the AI' workflow."""
 import time,ai,engine as e
 S='''up|Fed's Waller says no further hikes needed as labor market cracks
 down|Fed officials see more tightening ahead as inflation stays sticky

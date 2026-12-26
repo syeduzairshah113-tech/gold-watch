@@ -3,7 +3,7 @@
 set -e
 mkdir -p "$HOME/llm"; cd "$HOME/llm"
 if [ ! -f ok ]; then
-  gh release download --repo ggml-org/llama.cpp --pattern 'llama-*-bin-ubuntu-x64.tar.gz' --output l.tgz --clobber
+  curl -fsSL --retry 3 -o l.tgz https://github.com/ggml-org/llama.cpp/releases/download/b13721/llama-b13721-bin-ubuntu-x64.tar.gz
   mkdir -p bin && tar xzf l.tgz -C bin && rm l.tgz
   curl -fsSL --retry 3 -o m.gguf https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF/resolve/main/Qwen_Qwen3.5-4B-Q4_K_M.gguf
   touch ok
