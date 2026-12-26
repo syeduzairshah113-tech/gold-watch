@@ -44,6 +44,9 @@ def judge(t,src=''):
     if src=='fed': return dict(cat='Speech',dir='flat',impact=3,why='Fed speech. The tone on inflation and rates decides the effect.')
     s=re.sub(r'\bUS\b|\bU\.S\.','US',t)
     if re.search(r'\b(gold|xau|bullion)\b.{0,60}('+UP+'|'+DN+')',s,re.I) and not re.search(r'central bank|reserves',s,re.I): return dict(cat='Gold',dir='flat',impact=2,why='Describes a move that already happened, so it is not a signal.')
+    if re.search(r'gold reserves|central banks?',s,re.I) and re.search(r'\b(fall|falls|fell|declin\w*|drop\w*|sell|sells|selling|sold)\b',s,re.I) and not re.search(r'\b(buy|buys|buying|bought|purchas\w*)\b',s,re.I): return dict(cat='Gold',dir='flat',impact=2,why='Reserves moved, but this does not show steady buying.')
+    if re.search(r'\b(boj|bank of japan|ecb|boe|bank of england|rba|rbi|rbnz|snb)\b',s,re.I) and not re.search(r'\b(fed|fomc|federal reserve|gold)\b',s,re.I): return dict(cat='Other',dir='flat',impact=1,why='Another central bank, with little direct effect on gold.')
+    if re.search(r'voting (roster|rights|members?)|dovish (rate )?hike|hawkish (rate )?cut',s,re.I): return dict(cat='Fed',dir='flat',impact=3,why='Mixed message on rates, so no clear direction.')
     for r,c,d,i,w in RULES:
         if re.search(r,s,re.I):
             if c=='War' and re.search(r'ukrain|russia|kyiv|moscow',s,re.I) and not re.search(r'iran|hormuz|israel|gulf|nato|nuclear',s,re.I): i=2
