@@ -32,8 +32,8 @@ main{max-width:1680px;margin:auto;padding:0 16px 48px}
 <style>
 .desk{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:14px}
 .pn{background:var(--pan);border:1px solid var(--ln);border-radius:8px}
-.tb{display:flex;gap:4px;padding:8px;flex-wrap:wrap;align-items:center}.tb button{min-height:36px;padding:0 13px;border:0;background:none;color:var(--mut)}.tb button[aria-pressed=true]{background:var(--ln);color:var(--ink)}.tb label{margin-left:auto;padding:0 8px;display:flex;gap:7px;align-items:center;cursor:pointer}
-#cw{position:relative;height:min(56vh,560px);min-height:360px}#ch{position:absolute;inset:0}#ov{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2}#ov i{position:absolute;left:0;right:62px;opacity:.14}
+.tb{display:flex;gap:4px;padding:8px;flex-wrap:wrap;align-items:center}.tb button{min-height:36px;padding:0 13px;border:0;background:none;color:var(--mut)}.tb button[aria-pressed=true]{background:var(--ln);color:var(--ink)}.tb label:first-of-type{margin-left:auto}.tb label{padding:0 8px;display:flex;gap:7px;align-items:center;cursor:pointer}
+#cw{position:relative;height:min(56vh,560px);min-height:360px}#ch{position:absolute;inset:0}#ov{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2}#ov i{position:absolute;left:0;right:62px;opacity:.12}.zb{position:absolute;right:62px;border:1px solid;font-size:12px;line-height:1.2;color:var(--ink)}.zb b{position:absolute;left:6px;top:50%;transform:translateY(-50%);white-space:nowrap;font-weight:700;text-shadow:0 0 4px #0b1214,0 0 4px #0b1214}.zb.sell{background:#f2665c40;border-color:#f2665c}.zb.buy{background:#35c49340;border-color:#35c493}
 .news{display:flex;flex-direction:column;max-height:calc(min(56vh,560px) + 54px);min-height:414px}.news header{padding:13px 16px 10px;border-bottom:1px solid var(--ln)}#nw{overflow:auto;flex:1}
 #nw li{padding:12px 16px;border-bottom:1px solid var(--ln)}#nw a,#src a{color:inherit;text-decoration-color:var(--mut);text-underline-offset:3px}#nw .m{display:flex;gap:10px;flex-wrap:wrap}#nw h3{line-height:1.3;margin:3px 0}
 #nw li.new{animation:fl 2.5s}@keyframes fl{0%{background:#4a4120}}
@@ -57,6 +57,13 @@ table{width:100%;border-collapse:collapse;margin-top:10px}th{text-align:left;fon
 .st{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}.st b{display:block;font-size:17px}
 @media(max-width:1000px){.g3{grid-template-columns:minmax(0,1fr)}}@media(max-width:560px){.st{grid-template-columns:repeat(2,minmax(0,1fr))}.hb{display:none}.bx{padding:16px 14px}}
 </style>
+<style>
+.zz{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 36px;margin-top:12px}.zz h3.t{padding-bottom:8px}.zz li{padding:10px 0;border-top:1px solid var(--ln)}.zz li h3{display:flex;justify-content:space-between;gap:12px;font-size:17px}
+#ab{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 36px;margin-top:12px}#ab p{max-width:65ch}
+@media(max-width:860px){.zz,#ab{grid-template-columns:minmax(0,1fr);gap:16px}}
+</style>
+<section class="pn bx" style="margin-bottom:14px"><h2>Where selling or buying could show up</h2><p class="sm mut">Supply and demand on the 1-hour chart. They are marked on the chart and followed until they work or fail.</p><div class="zz"><div><h3 class="t dn">Selling</h3><ul id="zs"></ul></div><div><h3 class="t up">Buying</h3><ul id="zb"></ul></div></div><p class="sm mut" id="zr" style="margin-top:10px;max-width:95ch"></p></section>
+<section class="pn bx" style="margin-bottom:14px"><h2>AI read of the market</h2><p class="sm mut" id="am"></p><div id="ab"></div></section>
 <div class="g3"><section class="pn bx"><h2>Support and resistance, with the chance to hold</h2><p class="sm mut">A model trained on past gold levels scores each one. Hold means it bounces as far as the stop distance before breaking, so a coin flip is 50%.</p><table class="num"><thead><tr><th>Level</th><th>Type</th><th>Holds</th><th class="n">Away</th></tr></thead><tbody id="lt"></tbody></table><p class="sm" id="spd" style="margin-top:12px"></p></section>
 <section class="pn bx"><h2>How far it can run</h2><p class="sm mut" id="ma"></p><div id="mv" class="num" style="margin-top:10px"></div><h2 style="margin-top:22px">Trend by timeframe</h2><div class="st" id="st"></div></section></div>
 
