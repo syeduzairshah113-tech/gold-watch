@@ -48,5 +48,5 @@ for t,y,p,b,a in zip(T,Y,P,B,A):
     if p!=y or b!=y: print('want',y,'| AI',p,'| rules',b,'|',t,'|',a and a[2])
 f=open('facts.txt').read();t=time.time()
 for k in range(2):
-    try: print('SAY',round(time.time()-t),'s',ai.ask(ai.SAY,f,ai.SS,420) if k else ai.say(f))
+    try: print('SAY',round(time.time()-t),'s',ai.ask(ai.SAY,f,ai.SS,420) if k else ai.say(f,dict(sell='PLAIN',buy='PLAIN')))
     except Exception as x: print('SAY failed',x)

@@ -62,6 +62,10 @@ def rss(raw):
         if t.tzinfo is None: t=t.replace(tzinfo=UTC)
         yield html.unescape(g('title')),g('link'),t
 MAYBE=[];DONE=set()
+def calm(n):
+    """the Ukraine war is old news for gold, so it never counts as a big shock on its own"""
+    if re.search(r'ukrain|russia|kyiv|moscow',n['title'],re.I) and not re.search(r'iran|hormuz|israel|gulf|nato|nuclear|gold|fed\b',n['title'],re.I): n['impact']=min(n['impact'],2)
+    return n
 def news(old):
     got=[]
     slot=NOW.minute//15%2
@@ -89,7 +93,7 @@ def news(old):
         seen.append(k);items.append(dict(id=hashlib.md5(u.encode()).hexdigest()[:10],ts=iso(ts),title=t[:180],src=src or 'Federal Reserve',url=u,seen=iso(NOW),**j))
     out=[];cnt={}
     for n in sorted(items,key=lambda n:n['ts'],reverse=True):
-        ukr=n['cat']=='War' and n['impact']==2;k='Ukraine' if ukr else n['cat'];cnt[k]=cnt.get(k,0)+1
+        calm(n);ukr=n['cat']=='War' and n['impact']==2;k='Ukraine' if ukr else n['cat'];cnt[k]=cnt.get(k,0)+1
         if n['cat']=='Other' and not n.get('ai'): MAYBE.append(n)
         if n['impact']>=2 and cnt[k]<={'Ukraine':3,'War':8,'Gold':8,'Speech':5}.get(k,12): out.append(n)
     return out[:60]
@@ -204,15 +208,22 @@ def analyse(C,N,E,bk,old=()):
     for k,nm,sg,g in(('UUP','US dollar fund',-1,'A rising dollar usually hurts gold.'),('TLT','US bond fund',1,'Falling bonds mean higher yields, which hurt gold.')):
         if k in bk: q=bk[k];P.append((nm,f'{q:+.2f}% last session. {g}',(sg if q>.15 else -sg if q<-.15 else 0)))
     return dict(price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,levels1=L1,ideas=I,scenarios=X,points=P,lean=nl)
+def plain(A):
+    R={}
+    for side in('sell','buy'):
+        g=[q for q in A['ideas'] if q['side']==side and q['state'] in('waiting','touched','confirmed')]
+        if g: q=g[0];R[side]=f"{'Selling' if side=='sell' else 'Buying'} could show up between {fm(q['lo'])} and {fm(q['hi'])}. Price has to {'rise' if side=='sell' else 'fall'} there first, then a 1-hour candle has to close back {'below' if side=='sell' else 'above'} {fm(q['lo'] if side=='sell' else q['hi'])}."
+        else: R[side]=f"No clear {side}ing area near price on the 1-hour chart."
+    return R
 def facts(A,N,E):
     F=[f"Gold price now: {fm(A['price'])}. Market is "+('closed for the weekend or a holiday.' if closed(NOW) else 'open.'),'Overall bias: '+A['bias']+'. '+A['headline']+'.','Trends: daily '+A['trend']['1day']+', 4-hour '+A['trend']['4h']+', 1-hour '+A['trend'].get('1h','Mixed')+'.',f"Normal daily range: {fm(A['atrD'])} dollars."]
     for side,nm in(('resistance','Resistance'),('support','Support')):
         for l in sorted((l for l in A['levels']+A['levels1'] if l['side']==side),key=lambda l:abs(l['near']-A['price']))[:3]: F.append(f"{nm} {fm(l['near'])} ({l['kind']}), {l['hold']}% chance to hold.")
     for side in('sell','buy'):
         g=[q for q in A['ideas'] if q['side']==side and q['state'] in('waiting','touched','confirmed')]
-        for q in g: F.append(f"Possible {side}ing area: {fm(q['lo'])} to {fm(q['hi'])}, {'with' if q['trend']>0 else 'against' if q['trend']<0 else 'without a clear'} 4-hour trend, status {q['state']}. It only counts after a 1-hour candle touches it and closes back {'below' if side=='sell' else 'above'} {fm(q['lo'] if side=='sell' else q['hi'])}. It is wrong if a 1-hour candle closes {'above' if side=='sell' else 'below'} {fm(q['hi'] if side=='sell' else q['lo'])}.")
+        for q in g: F.append(f"Possible {side}ing area: {fm(q['lo'])} to {fm(q['hi'])}, {'with' if q['trend']>0 else 'against' if q['trend']<0 else 'without a clear'} 4-hour trend, status {q['state']}. Price must first {'rise' if side=='sell' else 'fall'} into this area. Then a 1-hour candle must close back {'below' if side=='sell' else 'above'} {fm(q['lo'] if side=='sell' else q['hi'])}. It is wrong if a 1-hour candle closes {'above' if side=='sell' else 'below'} {fm(q['hi'] if side=='sell' else q['lo'])}.")
         if not g: F.append(f"No clear {side}ing area near price on the 1-hour chart.")
-    for n in [n for n in N if n['impact']>=3 and n['dir']!='flat'][:6]: F.append(f"News ({'helps' if n['dir']=='up' else 'hurts'} gold): {n['title'][:140]}")
+    for n in [n for n in N if n['impact']>=3 and n['dir']!='flat'][:6]: F.append(f"News that {'helps' if n['dir']=='up' else 'hurts'} gold"+('' if A['bias']=='range' else ', so it '+('supports' if (n['dir']=='up')==(A['bias']=='bullish') else 'goes AGAINST')+f" the {A['bias']} bias")+f": {n['title'][:140]}")
     for e in [e for e in E if e['impact']>=3][:3]: F.append(f"Coming up: {e['name']} on "+(dt.datetime.fromisoformat(e['at'].replace('Z','+00:00'))+dt.timedelta(hours=5)).strftime('%A %d %B %H:%M')+' Pakistan time.')
     return '\n'.join(F)
 def tell(t):
@@ -243,7 +254,7 @@ def main():
     if AI and mark:
         res,er=ai.read([n['title'] for n in mark])
         for n,x in zip(mark,res):
-            if x: n.update(dir=x[0],impact=x[1],why=x[2],cat=x[3],ai=1);done=[n['id']]+done
+            if x: n.update(dir=x[0],impact=x[1],why=x[2],cat=x[3],ai=1);calm(n);done=[n['id']]+done
         ids={n['id'] for n in N};N=sorted(N+[n for n in MAYBE if n.get('ai') and n['impact']>=2 and n['dir']!='flat' and n['id'] not in ids],key=lambda n:n['ts'],reverse=True)[:60]
         if er: LOG.append('AI news: '+er)
     E=calendar((old.get('events') or [])+[k for k in json.load(open(HERE+'/seed.json')).get('events',[]) if k['at'] not in {x['at'] for x in old.get('events') or []}])
@@ -261,7 +272,7 @@ def main():
             if t: msg.append(z+' '+t)
     say=old.get('ai') or {}
     if AI:
-        try: say=dict(ai.say(facts(A,N,E)),at=iso(NOW),name=ai.NAME)
+        try: say=dict(ai.say(facts(A,N,E),plain(A)),at=iso(NOW),name=ai.NAME)
         except Exception as x: LOG.append('AI text: '+str(x)[:90])
     prev={n['id'] for n in old.get('news') or []}
     if old: msg+= [f"News ({n['cat']}, impact {n['impact']}/5): {n['title']}" for n in N if n['id'] not in prev and n['impact']>=4][:3]

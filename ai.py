@@ -35,17 +35,20 @@ def read(T):
         except Exception as e: return out,str(e)[:80]
     return out,''
 SAY="""You explain the gold market to a retail trader in simple English. Use ONLY the facts given. Never invent a price, a percentage, a date or a news item. Never tell the trader to buy or sell now and never promise a result.
-now: 2 sentences on who is in control and why.
-sell: 1 or 2 sentences on where selling could show up and what must happen first.
-buy: 1 or 2 sentences on where buying could show up and what must happen first.
+now: 2 sentences on who is in control and why. The reason is the trend. War news helps gold, so it never explains a bearish view. If news goes against the bias, say so.
+sell: 1 or 2 sentences on where selling could show up. Say that price must first rise into the area, then what the 1-hour candle must do.
+buy: 1 or 2 sentences on where buying could show up. Say that price must first fall into the area, then what the 1-hour candle must do.
 risk: 1 sentence on what could prove this view wrong or move price suddenly."""
 SS=dict(type='object',properties={k:dict(type='string',maxLength=360) for k in('now','sell','buy','risk')},required=['now','sell','buy','risk'])
 num=lambda s:[float(x.replace(',','')) for x in re.findall(r'\d[\d,]*(?:\.\d+)?',s)]
 def check(txt,facts):
     """every number the model writes must be in the facts"""
     F=num(facts);return [n for n in num(txt) if n>9 and not any(abs(n-f)<=max(.51,0) for f in F)]
-def say(facts):
+def say(facts,plain):
     r=ask(SAY,facts,SS,420);bad={k:check(v,facts) for k,v in r.items()}
     r={k:v.strip() for k,v in r.items() if not bad[k] and v.strip() and not re.search(r'\b(guarantee|buy now|sell now|will definitely)',v,re.I)}
+    for k,w in(('sell',r'\b(rise|rises|reach|reaches|climb|climbs|rally|rallies|enter|enters|move up|moves up)\b'),('buy',r'\b(fall|falls|reach|reaches|drop|drops|dip|dips|enter|enters|decline|declines)\b')):
+        if not re.search(w,r.get(k,''),re.I): r[k]=plain[k]
+    if re.search(r'bearish|sellers',r.get('now',''),re.I) and any(re.search(r'war|conflict|attack|missile|strike|ceasefire|truce',x,re.I) and not re.search(r'against|although|despite|but|however|while',x,re.I) for x in re.split(r'(?<=[.])\s',r.get('now',''))): r.pop('now')
     if 'now' not in r: raise ValueError('the text did not match the facts')
     return r
