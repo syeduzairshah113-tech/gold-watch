@@ -61,6 +61,7 @@ def rss(raw):
         except Exception: continue
         if t.tzinfo is None: t=t.replace(tzinfo=UTC)
         yield html.unescape(g('title')),g('link'),t
+MAYBE=[];DONE=set()
 def news(old):
     got=[]
     slot=NOW.minute//15%2
@@ -84,11 +85,12 @@ def news(old):
         k=toks(t)
         if any(len(k&o)/max(1,len(k|o))>.4 for o in seen): continue
         j=judge(t,s)
-        if j['impact']<2: continue
+        if hashlib.md5(u.encode()).hexdigest()[:10] in DONE: continue
         seen.append(k);items.append(dict(id=hashlib.md5(u.encode()).hexdigest()[:10],ts=iso(ts),title=t[:180],src=src or 'Federal Reserve',url=u,seen=iso(NOW),**j))
     out=[];cnt={}
     for n in sorted(items,key=lambda n:n['ts'],reverse=True):
         ukr=n['cat']=='War' and n['impact']==2;k='Ukraine' if ukr else n['cat'];cnt[k]=cnt.get(k,0)+1
+        if n['cat']=='Other' and not n.get('ai'): MAYBE.append(n)
         if n['impact']>=2 and cnt[k]<={'Ukraine':3,'War':8,'Gold':8,'Speech':5}.get(k,12): out.append(n)
     return out[:60]
 def lean(N):
@@ -237,11 +239,12 @@ def main():
             try:
                 for k,q in td('quote',symbol='UUP,TLT').items(): bk[k]=float(q['percent_change'])
             except Exception as e: LOG.append('dollar and bonds: '+str(e)[:100])
-    N=news(old.get('news') or []);AI=ai.up();mark=[n for n in N if not n.get('ai') and n['cat']!='Speech'][:24]
+    DONE.update(old.get('aiSeen') or []);N=news(old.get('news') or []);AI=ai.up();done=old.get('aiSeen') or [];mark=[n for n in N if not n.get('ai') and n['cat']!='Speech'][:18]+[n for n in MAYBE if n['id'] not in done][:10]
     if AI and mark:
         res,er=ai.read([n['title'] for n in mark])
         for n,x in zip(mark,res):
-            if x: n.update(dir=x[0],impact=x[1],why=x[2],ai=1)
+            if x: n.update(dir=x[0],impact=x[1],why=x[2],cat=x[3],ai=1);done=[n['id']]+done
+        ids={n['id'] for n in N};N=sorted(N+[n for n in MAYBE if n.get('ai') and n['impact']>=2 and n['dir']!='flat' and n['id'] not in ids],key=lambda n:n['ts'],reverse=True)[:60]
         if er: LOG.append('AI news: '+er)
     E=calendar((old.get('events') or [])+[k for k in json.load(open(HERE+'/seed.json')).get('events',[]) if k['at'] not in {x['at'] for x in old.get('events') or []}])
     if not(C.get('4h') and C.get('1day')): sys.exit('No candles. Check TWELVE_DATA_KEY. '+'; '.join(LOG))
@@ -266,6 +269,6 @@ def main():
     msg+=[f"{e['name']} comes out within 30 minutes. {e['why']}" for e in soon]
     if msg: tell('Gold Watch\n'+'\n'.join(msg[:6]))
     chg=[dict(at=iso(NOW),text=t,price=A['price']) for t in msg]+chg
-    out=dict(ai=say,aiAt=NOW.timestamp() if AI else old.get('aiAt') or 0,dayAt=NOW.timestamp() if got else old.get('dayAt') or 0,at=iso(NOW),closed=shut,view=A,candles=C,basket=bk,news=N,events=E,changes=chg[:40],warned=[e['at'] for e in soon]+(old.get('warned') or [])[:20],tested=M['tested'],problems=LOG)
+    out=dict(ai=say,aiSeen=done[:300],aiAt=NOW.timestamp() if AI else old.get('aiAt') or 0,dayAt=NOW.timestamp() if got else old.get('dayAt') or 0,at=iso(NOW),closed=shut,view=A,candles=C,basket=bk,news=N,events=E,changes=chg[:40],warned=[e['at'] for e in soon]+(old.get('warned') or [])[:20],tested=M['tested'],problems=LOG)
     json.dump(out,open(HERE+'/site/data.json','w'),separators=(',',':'));print(A['price'],A['bias'],A['headline'],len(N),'news',len(E),'events',LOG)
 if __name__=='__main__': main()
