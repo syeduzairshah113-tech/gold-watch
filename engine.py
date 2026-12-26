@@ -20,11 +20,14 @@ def prob(m,x):
     z=[(a-u)/s*w for a,u,s,w in zip(x,m['mu'],m['sd'],m['w'])];return 1/(1+math.exp(-(sum(z)+m['b']))),z
 # ---------- news ----------
 FEEDS=[('gold price OR XAUUSD OR bullion',None),('Federal Reserve rate OR FOMC OR Warsh',None),('US dollar index OR Treasury yields',None),('US inflation OR CPI OR PCE OR payrolls OR jobless claims',None),('Iran OR Hormuz OR Israel OR Ukraine strike OR ceasefire',None),('central bank gold reserves',None)]
-JUNK=re.compile(r'\b(carat|karat|jewell?er|(18|20|22|24)\s?-?k|gold rate|silver rate|rate today|medal|stocking|coin|necklace|sovereign|per gram|tola|penny stock|ETF review|drill|assay|mining corp|exploration|bitcoin|crypto)\b',re.I)
+JUNK=re.compile(r'\b(carat|karat|jewell?er|(18|20|22|24)\s?-?k|gold rate|silver rate|rate today|medal|stocking|coin|necklace|sovereign|per gram|tola|penny stock|ETF review|drill|assay|mining corp|exploration|bitcoin|crypto|loans?|nbfcs?|undervalued|nyse|nasdaq:|gold fields|syp|iqd|egp|baghdad|erbil|syria|egypt|vietnam|nepal|dhaka|visit|losses of the armed forces|football|olympic|medallist)\b',re.I)
 KEEP=re.compile(r'\b(gold|xau|bullion|fed|fomc|warsh|powell|treasur|yield|dollar|dxy|inflation|cpi|pce|payroll|jobless|jobs report|rate (hike|cut)|iran|hormuz|israel|ukraine|russia|china|ceasefire|central bank|oil|tariff)',re.I)
 UP=r'(rise|rises|rising|rose|jump|jumps|jumped|surge|surges|surged|climb|climbs|climbed|gain|gains|higher|strengthen|strengthens|strong|stronger|hot|hotter|accelerat\w*|rall\w+|soar\w*|above)'
 DN=r'(fall|falls|falling|fell|drop|drops|dropped|slip|slips|slipped|slide|slides|ease|eases|eased|lower|weaken|weakens|weak|weaker|cool|cools|cooler|cooled|slow|slows|slowed|declin\w*|below|retreat\w*|tumble\w*)'
-RULES=[(r'(no more|fewer|rule out|unlikely|pause|end of|delay)\W+(\w+\W+){0,4}(hike|tighten)','Fed','up',4,'Fewer hikes would lower yields, which helps gold.'),
+TR=r'(cease-?fire|truce|peace (deal|talks|plan))'
+RULES=[(TR+r'.{0,60}\b(end|ends|ended|ending|expir\w*|collaps\w*|broke\w*|violat\w*|fail\w*|over|without extension|no excuse|reject\w*)\b','War','up',3,'The truce is failing, so war risk is back, which supports safe-haven demand.'),
+(r'\b(no|not|without|reject\w*|violat\w*|accuse\w*|end|ends|ended|after|refus\w*|rule\w* out|doubt\w*|before)\b.{0,70}'+TR,'War','up',3,'There is no working truce, so war risk keeps supporting gold.'),
+(r'(no more|fewer|rule out|unlikely|pause|end of|delay)\W+(\w+\W+){0,4}(hike|tighten)','Fed','up',4,'Fewer hikes would lower yields, which helps gold.'),
 (r'(no|fewer|rule out|unlikely|delay\w*|push\w* back)\W+(\w+\W+){0,4}(rate )?cuts?\b','Fed','down',4,'Fewer cuts keep yields high, which weighs on gold.'),
 (r'(rate hikes?|hike (rates|bets|odds|risk)|raises? (interest )?rates|hawkish|tighten\w*|higher for longer)','Fed','down',4,'Higher rates lift yields and the dollar, which weighs on gold.'),
 (r'(rate cuts?|cuts? (interest )?rates|dovish|easing cycle)','Fed','up',4,'Lower rates make gold more attractive.'),
@@ -42,7 +45,9 @@ def judge(t,src=''):
     s=re.sub(r'\bUS\b|\bU\.S\.','US',t)
     if re.search(r'\b(gold|xau|bullion)\b.{0,60}('+UP+'|'+DN+')',s,re.I) and not re.search(r'central bank|reserves',s,re.I): return dict(cat='Gold',dir='flat',impact=2,why='Describes a move that already happened, so it is not a signal.')
     for r,c,d,i,w in RULES:
-        if re.search(r,s,re.I): return dict(cat=c,dir=d,impact=i,why=w)
+        if re.search(r,s,re.I):
+            if c=='War' and re.search(r'ukrain|russia|kyiv|moscow',s,re.I) and not re.search(r'iran|hormuz|israel|gulf|nato|nuclear',s,re.I): i=2
+            return dict(cat=c,dir=d,impact=i,why=w)
     return dict(cat='Other',dir='flat',impact=1,why='No clear effect on gold.')
 def toks(t): return {w for w in re.findall(r'[a-z0-9]{3,}',t.lower()) if w not in('the','and','for','with','after','from','that','this')}
 def rss(raw):
@@ -61,29 +66,37 @@ def news(old):
     try:
         for t,u,ts in rss(get('https://www.federalreserve.gov/feeds/speeches.xml')): got.append(('Fed speech: '+t,u,ts,'fed'))
     except Exception as e: LOG.append('fed feed: '+str(e)[:80])
-    items=[n for n in old if (NOW-dt.datetime.fromisoformat(n['ts'].replace('Z','+00:00'))).total_seconds()<4*86400];seen=[toks(n['title']) for n in items]
+    items=[n for n in old if (NOW-dt.datetime.fromisoformat(n['ts'].replace('Z','+00:00'))).total_seconds()<4*86400 and (n['cat']=='Speech' or (not JUNK.search(n['title']) and KEEP.search(n['title'])))]
+    for n in items:
+        if n['cat']!='Speech': n.update(judge(n['title']))
+    seen=[toks(n['title']) for n in items]
     for t,u,ts,s in sorted(got,key=lambda x:x[2],reverse=True):
         src=''
         if not s and ' - ' in t: t,src=t.rsplit(' - ',1)
         if ts>NOW+dt.timedelta(minutes=10) or (NOW-ts).days>=(7 if s else 2) or not u.startswith('https://') or JUNK.search(t) or (not s and not KEEP.search(t)): continue
         k=toks(t)
-        if any(len(k&o)/max(1,len(k|o))>.5 for o in seen): continue
+        if any(len(k&o)/max(1,len(k|o))>.4 for o in seen): continue
         j=judge(t,s)
         if j['impact']<2: continue
         seen.append(k);items.append(dict(id=hashlib.md5(u.encode()).hexdigest()[:10],ts=iso(ts),title=t[:180],src=src or 'Federal Reserve',url=u,seen=iso(NOW),**j))
-    return sorted(items,key=lambda n:n['ts'],reverse=True)[:60]
+    out=[];cnt={}
+    for n in sorted(items,key=lambda n:n['ts'],reverse=True):
+        ukr=n['cat']=='War' and n['impact']==2;k='Ukraine' if ukr else n['cat'];cnt[k]=cnt.get(k,0)+1
+        if n['impact']>=2 and cnt[k]<={'Ukraine':3,'War':8,'Gold':8,'Speech':5}.get(k,12): out.append(n)
+    return out[:60]
 def lean(N):
-    s=0
+    c={}
     for n in N:
         h=(NOW-dt.datetime.fromisoformat(n['ts'].replace('Z','+00:00'))).total_seconds()/3600
-        if h<36 and n['dir']!='flat': s+=(1 if n['dir']=='up' else -1)*n['impact']*math.exp(-h/12)
-    return round(s,1)
+        if h<36 and n['dir']!='flat': c[n['cat']]=c.get(n['cat'],0)+(1 if n['dir']=='up' else -1)*n['impact']*math.exp(-h/12)
+    return round(sum(max(-5,min(5,v)) for v in c.values()),1)
 # ---------- calendar ----------
 WHY=[('FOMC|Federal Funds|Fed Chair|Minutes','Tough talk on inflation would hurt gold, a softer tone would help it.'),('CPI|PCE|PPI','A hot number hurts gold, a cool one helps.'),('Non-Farm|Employment|ADP|JOLTS','Strong jobs hurt gold, weak jobs help.'),('Unemployment Claims','More claims than expected can help gold.'),('ISM|PMI|Retail|GDP|Confidence|Sentiment','Strong data lifts the dollar and can hurt gold.')]
 def calendar(old):
     try:
         E=[]
-        for e in json.loads(get('https://nfs.faireconomy.media/ff_calendar_thisweek.json')):
+        J=json.loads(get('https://nfs.faireconomy.media/ff_calendar_thisweek.json'))
+        for e in J:
             if e.get('country')!='USD' or e.get('impact') not in('High','Medium'): continue
             t=dt.datetime.fromisoformat(e['date']);w=next((w for r,w in WHY if re.search(r,e['title'],re.I)),'Can move the dollar, and gold with it.')
             E.append(dict(at=iso(t),name=e['title'],impact=5 if e['impact']=='High' else 3,why=w,forecast=e.get('forecast') or '',previous=e.get('previous') or ''))
@@ -156,19 +169,21 @@ def main():
     except Exception: old={}
     C=old.get('candles') or {};bk=old.get('basket') or {};shut=closed(NOW);hourly=NOW.timestamp()-(old.get('dayAt') or 0)>3300 or not C.get('1day')
     if not C: 
-        try: C=json.load(open(HERE+'/seed.json'))
+        try: C={k:v for k,v in json.load(open(HERE+'/seed.json')).items() if k!='events'}
         except Exception: pass
     fresh=not shut or not old
     if fresh:
         for k,n in(('15min',200),('1h',300),('4h',400),('1day',400)):
             if k=='1day' and not hourly: continue
             try: C[k]=merge(C.get(k) or [],series(k,n if len(C.get(k) or [])<150 else 30))
-            except Exception as e: LOG.append(k+': '+str(e)[:140])
-        if hourly:
+            except Exception as e:
+                LOG.append('Twelve Data key is missing or wrong, so prices are not live' if '401' in str(e) or not KEY else k+': '+str(e)[:140])
+                if '401' in str(e) or not KEY: break
+        if hourly and not LOG:
             try:
                 for k,q in td('quote',symbol='UUP,TLT').items(): bk[k]=float(q['percent_change'])
             except Exception as e: LOG.append('dollar and bonds: '+str(e)[:100])
-    N=news(old.get('news') or []);E=calendar(old.get('events') or [])
+    N=news(old.get('news') or []);E=calendar((old.get('events') or [])+[k for k in json.load(open(HERE+'/seed.json')).get('events',[]) if k['at'] not in {x['at'] for x in old.get('events') or []}])
     if not(C.get('4h') and C.get('1day')): sys.exit('No candles. Check TWELVE_DATA_KEY. '+'; '.join(LOG))
     A=analyse(C,N,E,bk);chg=old.get('changes') or [];o=old.get('view') or {};msg=[]
     if o.get('bias') and o['bias']!=A['bias']: msg.append(f"Bias changed from {o['bias']} to {A['bias']}. {A['headline']}.")
