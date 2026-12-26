@@ -74,8 +74,15 @@ def calm(n):
             n['cat']='Ukraine'
             if re.search(r'\bnato\b|nuclear',t,re.I): n['impact']=min(n['impact'],3)
             else: n.update(dir='flat',impact=2,why='Gold is used to this war, so it is not moving price much now.')
+    # the language model likes big scores, so every topic has a ceiling
+    t=n['title'];big=re.search(r'strike|missile|hormuz|nuclear|tanker|oil|ceasefire|cease-fire|truce|\bwar\b|talks|deal|invasion|attack',t,re.I) and not re.search('hostage',t,re.I)
+    now=re.search(r'\b(raises|raised|cuts|cut|hikes|hiked|holds|held|emergency)\b.{0,30}\brates?\b',t,re.I)
+    cap={'Middle East':4 if big else 2,'War':2,'Dollar':3,'Gold':3,'Oil':2,'Other':2,'Fed':5 if now else 4,'Data':4}.get(n['cat'],3 if n['cat']=='Ukraine' else 4)
+    n['impact']=min(n['impact'],cap)
+    if n['cat'] in('Gold','Dollar') and judge(t)['why'].startswith('Describes a move'): n.update(judge(t))
+    elif n['cat']=='Gold' and re.search(r'\b(gold|bullion)\b.{0,40}\b(plunge|crash|slump|sink|surge|soar|tumbl|record|down|up)\w*',t,re.I) and not re.search('central bank|reserves|demand',t,re.I): n.update(dir='flat',impact=2,why='Describes a move that already happened, so it is not a signal.')
     return n
-WT={'Fed':8,'Data':8,'Middle East':6,'Dollar':5,'Gold':2}
+WT={'Fed':8,'Data':8,'Middle East':6,'Dollar':5,'Gold':2,'War':1}
 def news(old):
     got=[]
     slot=NOW.minute//15%2
