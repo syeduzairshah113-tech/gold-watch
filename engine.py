@@ -196,7 +196,7 @@ def trend(B):
 ODDS={'Up':{'hot':[31,44,25,734],'calm':[31,45,24,1911],'cold':[38,38,24,136]},'Down':{'hot':[34,37,29,65],'calm':[24,51,25,741],'cold':[32,44,24,207]},'Mixed':{'hot':[25,50,25,210],'calm':[27,49,24,1321],'cold':[25,52,23,369]}}
 fm=lambda v:f'{math.floor(v+.5):,}'
 def analyse(C,N,E,bk,old=()):
-    D,H,h1=C['1day'],C['4h'],C.get('1h') or C['4h'];p=max((C[k][-1] for k in('4h','1h','15min') if C.get(k)),key=lambda b:b[0])[4]
+    D,H,h1=C['1day'],C['4h'],(C.get('1h') or C['4h'])[-500:];p=max((C[k][-1] for k in('4h','1h','15min') if C.get(k)),key=lambda b:b[0])[4]
     aD,aH=atr(D)[-1],atr(H)[-1];T={k:trend(C[k]) for k in('1day','4h','1h') if len(C.get(k) or [])>60};v={'Up':1,'Down':-1,'Mixed':0}
     d,h,o=v[T['1day']],v[T['4h']],v.get(T.get('1h'),0);sp=(H[-1][4]-H[-7][4])/aH;fast=abs(sp)>2.5;nl=lean(N)
     sc=2*d+h+.5*o+(.5 if nl>6 else -.5 if nl<-6 else 0);bias='bullish' if sc>=1.5 else 'bearish' if sc<=-1.5 else 'range'
@@ -254,9 +254,9 @@ def main():
         except Exception: pass
     manual=os.environ.get('GITHUB_EVENT_NAME','') in('push','workflow_dispatch');fresh=not shut or not old or manual;hourly=hourly or manual;got=False
     if fresh:
-        for k,n in(('15min',300),('1h',800),('4h',400),('1day',400)):
+        for k,n in(('15min',3000),('1h',2000),('4h',400),('1day',400)):
             if k=='1day' and not hourly: continue
-            try: C[k]=merge(C.get(k) or [],series(k,n));got=got or k=='1day'
+            try: C[k]=merge(C.get(k) or [],series(k,n),{'15min':2000,'1h':1200}.get(k,500));got=got or k=='1day'
             except Exception as e:
                 LOG.append('Twelve Data key is missing or wrong, so prices are not live' if '401' in str(e) or not KEY else k+': '+str(e)[:140])
                 if '401' in str(e) or not KEY: break
