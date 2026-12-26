@@ -209,7 +209,7 @@ def analyse(C,N,E,bk,old=()):
         if k in bk: q=bk[k];P.append((nm,f'{q:+.2f}% last session. {g}',(sg if q>.15 else -sg if q<-.15 else 0)))
     return dict(price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,levels1=L1,ideas=I,scenarios=X,points=P,lean=nl)
 def plain(A):
-    R={}
+    a=A['bias'];n=A['lean'];R={'now':A['headline']+'. News over the last day leans '+('in favour of gold' if n>3 else 'against gold' if n<-3 else 'neither way')+('.' if a=='range' or abs(n)<=3 else ', which '+('agrees' if (n>0)==(a=='bullish') else 'does not agree')+' with the trend.'),'risk':'A big headline or US data can move price through any of these areas.'}
     for side in('sell','buy'):
         g=[q for q in A['ideas'] if q['side']==side and q['state'] in('waiting','touched','confirmed')]
         if g: q=g[0];R[side]=f"{'Selling' if side=='sell' else 'Buying'} could show up between {fm(q['lo'])} and {fm(q['hi'])}. Price has to {'rise' if side=='sell' else 'fall'} there first, then a 1-hour candle has to close back {'below' if side=='sell' else 'above'} {fm(q['lo'] if side=='sell' else q['hi'])}."
@@ -254,7 +254,7 @@ def main():
     if AI and mark:
         res,er=ai.read([n['title'] for n in mark])
         for n,x in zip(mark,res):
-            if x: n.update(dir=x[0],impact=x[1],why=x[2],cat=x[3],ai=1);calm(n);done=[n['id']]+done
+            if x: n.update(dir=x[0],impact=x[1],why=x[2],cat=x[3],ai=1);n.update(judge(n['title']) if re.search('jobless claims',n['title'],re.I) and judge(n['title'])['cat']=='Data' else {});calm(n);done=[n['id']]+done
         ids={n['id'] for n in N};N=sorted(N+[n for n in MAYBE if n.get('ai') and n['impact']>=2 and n['dir']!='flat' and n['id'] not in ids],key=lambda n:n['ts'],reverse=True)[:60]
         if er: LOG.append('AI news: '+er)
     E=calendar((old.get('events') or [])+[k for k in json.load(open(HERE+'/seed.json')).get('events',[]) if k['at'] not in {x['at'] for x in old.get('events') or []}])

@@ -35,7 +35,7 @@ def read(T):
         except Exception as e: return out,str(e)[:80]
     return out,''
 SAY="""You explain the gold market to a retail trader in simple English. Use ONLY the facts given. Never invent a price, a percentage, a date or a news item. Never tell the trader to buy or sell now and never promise a result.
-now: 2 sentences on who is in control and why. The reason is the trend. War news helps gold, so it never explains a bearish view. If news goes against the bias, say so.
+now: 2 sentences. First, who is in control on the daily and 4-hour trend. Second, where price is now compared with the nearest support and resistance. Leave news out.
 sell: 1 or 2 sentences on where selling could show up. Say that price must first rise into the area, then what the 1-hour candle must do.
 buy: 1 or 2 sentences on where buying could show up. Say that price must first fall into the area, then what the 1-hour candle must do.
 risk: 1 sentence on what could prove this view wrong or move price suddenly."""
@@ -50,5 +50,5 @@ def say(facts,plain):
     for k,w in(('sell',r'\b(rise|rises|reach|reaches|climb|climbs|rally|rallies|enter|enters|move up|moves up)\b'),('buy',r'\b(fall|falls|reach|reaches|drop|drops|dip|dips|enter|enters|decline|declines)\b')):
         if not re.search(w,r.get(k,''),re.I): r[k]=plain[k]
     if re.search(r'bearish|sellers',r.get('now',''),re.I) and any(re.search(r'war|conflict|attack|missile|strike|ceasefire|truce',x,re.I) and not re.search(r'against|although|despite|but|however|while',x,re.I) for x in re.split(r'(?<=[.])\s',r.get('now',''))): r.pop('now')
-    if 'now' not in r: raise ValueError('the text did not match the facts')
-    return r
+    own=[k for k in plain if r.get(k,plain[k])==plain[k]]
+    return dict({**plain,**r},own=own)
