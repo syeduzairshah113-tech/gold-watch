@@ -1,0 +1,186 @@
+"""Gold Watch engine. Runs on its own every 15 minutes, uses no Claude and no paid AI.
+Reads prices, free news feeds and the economic calendar, runs a small model trained on gold, writes site/data.json."""
+import os,sys,json,math,re,html,time,hashlib,datetime as dt,urllib.request,urllib.parse,xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from core import *
+HERE=os.path.dirname(os.path.abspath(__file__));KEY=os.environ.get('TWELVE_DATA_KEY','');SITE=os.environ.get('SITE_URL','').rstrip('/')
+NOW=dt.datetime.now(UTC);iso=lambda t:t.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ');M=json.load(open(HERE+'/model.json'));LOG=[]
+def get(u,t=25):
+    return urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0 (GoldWatch personal monitor)'}),timeout=t).read()
+def td(path,**q):
+    j=json.loads(get('https://api.twelvedata.com/'+path+'?'+urllib.parse.urlencode({**q,'apikey':KEY})))
+    if j.get('status')=='error': raise RuntimeError('Twelve Data: '+str(j.get('message'))[:120].replace(KEY,'***') if KEY else 'no key')
+    return j
+def series(k,n):
+    v=td('time_series',symbol='XAU/USD',interval=k,outputsize=n,timezone='Australia/Sydney')['values']
+    return clean([[x['datetime'],x['open'],x['high'],x['low'],x['close']] for x in v],k=='1day')
+def merge(a,b,n=400):
+    m={x[0]:x for x in a};m.update({x[0]:x for x in b});return [m[k] for k in sorted(m)][-n:]
+def prob(m,x):
+    z=[(a-u)/s*w for a,u,s,w in zip(x,m['mu'],m['sd'],m['w'])];return 1/(1+math.exp(-(sum(z)+m['b']))),z
+# ---------- news ----------
+FEEDS=[('gold price OR XAUUSD OR bullion',None),('Federal Reserve rate OR FOMC OR Warsh',None),('US dollar index OR Treasury yields',None),('US inflation OR CPI OR PCE OR payrolls OR jobless claims',None),('Iran OR Hormuz OR Israel OR Ukraine strike OR ceasefire',None),('central bank gold reserves',None)]
+JUNK=re.compile(r'\b(carat|karat|jewell?er|(18|20|22|24)\s?-?k|gold rate|silver rate|rate today|medal|stocking|coin|necklace|sovereign|per gram|tola|penny stock|ETF review|drill|assay|mining corp|exploration|bitcoin|crypto)\b',re.I)
+KEEP=re.compile(r'\b(gold|xau|bullion|fed|fomc|warsh|powell|treasur|yield|dollar|dxy|inflation|cpi|pce|payroll|jobless|jobs report|rate (hike|cut)|iran|hormuz|israel|ukraine|russia|china|ceasefire|central bank|oil|tariff)',re.I)
+UP=r'(rise|rises|rising|rose|jump|jumps|jumped|surge|surges|surged|climb|climbs|climbed|gain|gains|higher|strengthen|strengthens|strong|stronger|hot|hotter|accelerat\w*|rall\w+|soar\w*|above)'
+DN=r'(fall|falls|falling|fell|drop|drops|dropped|slip|slips|slipped|slide|slides|ease|eases|eased|lower|weaken|weakens|weak|weaker|cool|cools|cooler|cooled|slow|slows|slowed|declin\w*|below|retreat\w*|tumble\w*)'
+RULES=[(r'(no more|fewer|rule out|unlikely|pause|end of|delay)\W+(\w+\W+){0,4}(hike|tighten)','Fed','up',4,'Fewer hikes would lower yields, which helps gold.'),
+(r'(no|fewer|rule out|unlikely|delay\w*|push\w* back)\W+(\w+\W+){0,4}(rate )?cuts?\b','Fed','down',4,'Fewer cuts keep yields high, which weighs on gold.'),
+(r'(rate hikes?|hike (rates|bets|odds|risk)|raises? (interest )?rates|hawkish|tighten\w*|higher for longer)','Fed','down',4,'Higher rates lift yields and the dollar, which weighs on gold.'),
+(r'(rate cuts?|cuts? (interest )?rates|dovish|easing cycle)','Fed','up',4,'Lower rates make gold more attractive.'),
+(r'(ceasefire|cease-fire|truce|peace (deal|talks|plan)|de-escalat\w*)','War','down',3,'Less fear can reduce safe-haven demand.'),
+(r'\b(airstrikes?|air strikes?|missiles?|attacks?|attacked|invasion|drones?|escalat\w*|bomb\w*|war widens|strikes? on)\b','War','up',3,'War risk supports safe-haven demand, often for hours to a few days.'),
+(r'central banks?.{0,40}(buy|bought|purchas|add|reserves)|gold reserves','Gold','up',3,'Central bank buying is slow but steady support.'),
+(r'(cpi|pce|inflation)\b.{0,50}'+UP,'Data','down',4,'Hot inflation supports more Fed hikes.'),(r'(cpi|pce|inflation)\b.{0,50}'+DN,'Data','up',4,'Cooler inflation reduces the need for hikes.'),
+(r'(payrolls?|jobs report|hiring|employment)\b.{0,50}'+UP,'Data','down',4,'A strong job market lets the Fed stay tough.'),(r'(payrolls?|jobs report|hiring|employment)\b.{0,50}'+DN,'Data','up',4,'A weak job market makes hikes less likely.'),
+(r'jobless claims\b.{0,40}'+UP,'Data','up',3,'More claims point to a weaker economy.'),(r'jobless claims\b.{0,40}'+DN,'Data','down',3,'Fewer claims point to a strong economy.'),
+(r'(dollar|dxy|greenback)\b.{0,40}'+UP,'Dollar','down',3,'A stronger dollar usually weighs on gold.'),(r'(dollar|dxy|greenback)\b.{0,40}'+DN,'Dollar','up',3,'A softer dollar usually helps gold.'),
+(r'yields?\b.{0,40}'+UP,'Dollar','down',3,'Higher yields weigh on gold, which pays nothing.'),(r'yields?\b.{0,40}'+DN,'Dollar','up',3,'Lower yields help gold.'),
+(r'\b(crude|oil|brent)\b.{0,40}'+UP,'Oil','flat',2,'Mixed: more war fear, but also more inflation.'),(r'\b(crude|oil|brent)\b.{0,40}'+DN,'Oil','flat',2,'Mixed: less inflation, but also less fear.')]
+def judge(t,src=''):
+    if src=='fed': return dict(cat='Speech',dir='flat',impact=3,why='Fed speech. The tone on inflation and rates decides the effect.')
+    s=re.sub(r'\bUS\b|\bU\.S\.','US',t)
+    if re.search(r'\b(gold|xau|bullion)\b.{0,60}('+UP+'|'+DN+')',s,re.I) and not re.search(r'central bank|reserves',s,re.I): return dict(cat='Gold',dir='flat',impact=2,why='Describes a move that already happened, so it is not a signal.')
+    for r,c,d,i,w in RULES:
+        if re.search(r,s,re.I): return dict(cat=c,dir=d,impact=i,why=w)
+    return dict(cat='Other',dir='flat',impact=1,why='No clear effect on gold.')
+def toks(t): return {w for w in re.findall(r'[a-z0-9]{3,}',t.lower()) if w not in('the','and','for','with','after','from','that','this')}
+def rss(raw):
+    for it in ET.fromstring(raw).iter('item'):
+        g=lambda k:(it.findtext(k) or '').strip()
+        try: t=parsedate_to_datetime(g('pubDate'))
+        except Exception: continue
+        if t.tzinfo is None: t=t.replace(tzinfo=UTC)
+        yield html.unescape(g('title')),g('link'),t
+def news(old):
+    got=[]
+    for q,_ in FEEDS:
+        try:
+            for t,u,ts in rss(get('https://news.google.com/rss/search?'+urllib.parse.urlencode({'q':q+' when:1d','hl':'en-US','gl':'US','ceid':'US:en'}))): got.append((t,u,ts,''))
+        except Exception as e: LOG.append('news feed: '+str(e)[:80])
+    try:
+        for t,u,ts in rss(get('https://www.federalreserve.gov/feeds/speeches.xml')): got.append(('Fed speech: '+t,u,ts,'fed'))
+    except Exception as e: LOG.append('fed feed: '+str(e)[:80])
+    items=[n for n in old if (NOW-dt.datetime.fromisoformat(n['ts'].replace('Z','+00:00'))).total_seconds()<4*86400];seen=[toks(n['title']) for n in items]
+    for t,u,ts,s in sorted(got,key=lambda x:x[2],reverse=True):
+        src=''
+        if not s and ' - ' in t: t,src=t.rsplit(' - ',1)
+        if ts>NOW+dt.timedelta(minutes=10) or (NOW-ts).days>=(7 if s else 2) or not u.startswith('https://') or JUNK.search(t) or (not s and not KEEP.search(t)): continue
+        k=toks(t)
+        if any(len(k&o)/max(1,len(k|o))>.5 for o in seen): continue
+        j=judge(t,s)
+        if j['impact']<2: continue
+        seen.append(k);items.append(dict(id=hashlib.md5(u.encode()).hexdigest()[:10],ts=iso(ts),title=t[:180],src=src or 'Federal Reserve',url=u,seen=iso(NOW),**j))
+    return sorted(items,key=lambda n:n['ts'],reverse=True)[:60]
+def lean(N):
+    s=0
+    for n in N:
+        h=(NOW-dt.datetime.fromisoformat(n['ts'].replace('Z','+00:00'))).total_seconds()/3600
+        if h<36 and n['dir']!='flat': s+=(1 if n['dir']=='up' else -1)*n['impact']*math.exp(-h/12)
+    return round(s,1)
+# ---------- calendar ----------
+WHY=[('FOMC|Federal Funds|Fed Chair|Minutes','Tough talk on inflation would hurt gold, a softer tone would help it.'),('CPI|PCE|PPI','A hot number hurts gold, a cool one helps.'),('Non-Farm|Employment|ADP|JOLTS','Strong jobs hurt gold, weak jobs help.'),('Unemployment Claims','More claims than expected can help gold.'),('ISM|PMI|Retail|GDP|Confidence|Sentiment','Strong data lifts the dollar and can hurt gold.')]
+def calendar(old):
+    try:
+        E=[]
+        for e in json.loads(get('https://nfs.faireconomy.media/ff_calendar_thisweek.json')):
+            if e.get('country')!='USD' or e.get('impact') not in('High','Medium'): continue
+            t=dt.datetime.fromisoformat(e['date']);w=next((w for r,w in WHY if re.search(r,e['title'],re.I)),'Can move the dollar, and gold with it.')
+            E.append(dict(at=iso(t),name=e['title'],impact=5 if e['impact']=='High' else 3,why=w,forecast=e.get('forecast') or '',previous=e.get('previous') or ''))
+        E+= [o for o in old if o['at'] not in {x['at'] for x in E}]
+    except Exception as e: LOG.append('calendar: '+str(e)[:80]);E=old
+    return sorted([e for e in E if e['at']>iso(NOW-dt.timedelta(hours=2))],key=lambda e:e['at'])[:25]
+# ---------- levels ----------
+PH={'touch':('tested several times and still standing','not tested yet'),'log_age':('an older level','a very fresh level'),'impulse':('price left it with force','price left it slowly'),'width':('a wide zone','a thin line, easy to pierce'),'speed':('price is coming in fast','price is coming in slowly'),'trend50':('it sits with the short trend','it sits against the short trend'),'trend200':('it sits with the big trend','it sits against the big trend'),'slope':('the average slopes in its favour','the average slopes against it'),'rsi':('momentum is on its side','momentum is against it'),'vol':('volatility is high','volatility is low'),'stretch':('price would be stretched there','price would not be stretched there'),'z':('a real supply or demand zone','only a swing point'),'side':('support held a bit more than resistance','resistance held a bit less than support'),'day':('a daily level','a 4-hour level')}
+def reasons(z,x,m):
+    o=sorted(range(len(z)),key=lambda i:-abs(z[i]))[:3];R=[]
+    for i in o:
+        n=F[i]
+        if n in PH and abs(z[i])>.04: R.append(('+' if z[i]>0 else '-')+' '+PH[n][0 if (x[i]-m['mu'][i])>0 else 1])
+    return R[:2]
+def levels(B,day,p,lim):
+    c=Ctx(B);n=len(B);out=[]
+    for l in find(B,c.A):
+        d=l['d'];away=touch=0;dead=False
+        for j in range(l['born']+1,n):
+            b=B[j]
+            if d*(b[4]-l['far'])<0: dead=True;break
+            if not away: away=d*(b[4]-l['near'])>c.A[l['born']]
+            elif (b[3]<=l['near'] if d>0 else b[2]>=l['near']): touch+=1;away=0
+        if dead or d*(p-l['near'])<0 or abs(p-l['near'])>lim: continue
+        x=feats(c,l,n-1,touch+1,0,day);q,z=prob(M['hold'],x);lo,hi=sorted((l['near'],l['far']))
+        out.append(dict(side='support' if d>0 else 'resistance',near=round(l['near'],1),lo=round(lo,1),hi=round(hi,1),kind=('Daily ' if day else 'H4 ')+(('demand' if d>0 else 'supply') if l['z'] else ('swing low' if d>0 else 'swing high')),hold=round(min(.45,max(.18,q))*100),touch=touch,why=reasons(z,x,M['hold'])))
+    return out
+def pick(L,p,gap):
+    R=[]
+    for s in('resistance','support'):
+        o=[]
+        for l in sorted((l for l in L if l['side']==s),key=lambda l:(abs(p-l['near']),-(l['hi']-l['lo']))):
+            if len(o)<4 and all(abs(l['near']-q['near'])>gap for q in o): o.append(l)
+        R+=o[::-1] if s=='resistance' else o
+    return R
+def trend(B):
+    a,b,x=ema(B,50)[-1],ema(B,200)[-1],B[-1][4];return 'Up' if x>a>b else 'Down' if x<a<b else 'Mixed'
+ODDS={'Up':{'hot':[31,44,25,734],'calm':[31,45,24,1911],'cold':[38,38,24,136]},'Down':{'hot':[34,37,29,65],'calm':[24,51,25,741],'cold':[32,44,24,207]},'Mixed':{'hot':[25,50,25,210],'calm':[27,49,24,1321],'cold':[25,52,23,369]}}
+fm=lambda v:f'{v:,.0f}'
+def analyse(C,N,E,bk):
+    D,H,h1=C['1day'],C['4h'],C.get('1h') or C['4h'];p=max((C[k][-1] for k in('4h','1h','15min') if C.get(k)),key=lambda b:b[0])[4]
+    aD,aH=atr(D)[-1],atr(H)[-1];T={k:trend(C[k]) for k in('1day','4h','1h') if len(C.get(k) or [])>60};v={'Up':1,'Down':-1,'Mixed':0}
+    d,h,o=v[T['1day']],v[T['4h']],v.get(T.get('1h'),0);sp=(H[-1][4]-H[-7][4])/aH;fast=abs(sp)>2.5;nl=lean(N)
+    sc=2*d+h+.5*o+(.5 if nl>6 else -.5 if nl<-6 else 0);bias='bullish' if sc>=1.5 else 'bearish' if sc<=-1.5 else 'range'
+    L=pick(levels(D,1,p,6*aD)+levels(H,0,p,6*aD),p,.5*aH);S=[l for l in L if l['side']=='support'];R=[l for l in L if l['side']=='resistance'][::-1]
+    big,_=prob(M['big'],dirfeats(Ctx(D),len(D)-1));m5=(D[-1][4]-D[-6][4])/aD;st='hot' if m5>1.5 else 'cold' if m5<-1.5 else 'calm';od=ODDS[T['1day']][st]
+    head={(-1,-1):'Sellers control the daily and 4-hour trend',(1,1):'Buyers control the daily and 4-hour trend',(-1,0):'The big trend is down, price is pausing',(-1,1):'The big trend is down, this is only a bounce so far',(1,0):'The big trend is up, price is pausing',(1,-1):'The big trend is up, this is a pullback so far',(0,1):'No clear daily trend, short-term buyers lead',(0,-1):'No clear daily trend, short-term sellers lead',(0,0):'No clear trend, price is moving between levels'}[(d,h)]
+    s=[]
+    if S: s.append(f"Nearest support is {fm(S[0]['near'])}, with a {S[0]['hold']}% chance to hold.")
+    if R: s.append(f"Nearest resistance is {fm(R[0]['near'])}, with {R[0]['hold']}%.")
+    if fast: s.append('Price is '+('falling' if sp<0 else 'rising')+' fast, so the next level in its path is more likely to break.')
+    s.append('A bigger day than usual looks '+('likely' if big>.58 else 'unlikely' if big<.42 else 'about even')+f' ({round(big*100)}%).')
+    s.append('News over the last day leans '+('in favour of gold.' if nl>3 else 'against gold.' if nl<-3 else 'neither way.'))
+    nx=next((e for e in E if e['impact']>=5 and e['at']>iso(NOW)),None);X=[]
+    if R: X.append((f"A 4-hour candle closes above {fm(R[0]['hi'])}",f"Next resistance is {fm(R[1]['near'])}, {R[1]['hold']}% to hold." if len(R)>1 else 'No nearby resistance is left on the chart.'))
+    if S: X.append((f"A 4-hour candle closes below {fm(S[0]['lo'])}",f"Next support is {fm(S[1]['near'])}, {S[1]['hold']}% to hold." if len(S)>1 else 'No nearby support is left on the chart.'))
+    if S and R: X.append((f"Price stays between {fm(S[0]['near'])} and {fm(R[0]['near'])}",f"It is a ${fm(R[0]['near']-S[0]['near'])} range, about {(R[0]['near']-S[0]['near'])/aD:.1f} normal days wide."))
+    if nx: X.append((nx['name']+' comes out',nx['why']))
+    P=[('Daily trend',T['1day'],d),('4-hour trend',T['4h'],h),('1-hour trend',T.get('1h','Mixed'),o),('Speed',f'{abs(sp):.1f} times the normal 4-hour range over the last day',(1 if sp>1 else -1 if sp<-1 else 0)),('News balance',f'{nl:+.0f} (above +3 helps gold, below -3 hurts it)',(1 if nl>3 else -1 if nl<-3 else 0))]
+    for k,nm,sg,g in(('UUP','US dollar fund',-1,'A rising dollar usually hurts gold.'),('TLT','US bond fund',1,'Falling bonds mean higher yields, which hurt gold.')):
+        if k in bk: q=bk[k];P.append((nm,f'{q:+.2f}% last session. {g}',(sg if q>.15 else -sg if q<-.15 else 0)))
+    return dict(price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,scenarios=X,points=P,lean=nl)
+def tell(t):
+    k,c=os.environ.get('TELEGRAM_TOKEN'),os.environ.get('TELEGRAM_CHAT')
+    if not(k and c): return
+    try: urllib.request.urlopen('https://api.telegram.org/bot'+k+'/sendMessage',urllib.parse.urlencode({'chat_id':c,'text':t}).encode(),timeout=20)
+    except Exception: LOG.append('telegram message failed')
+def main():
+    try: old=json.loads(get(SITE+'/data.json?'+str(int(time.time())))) if SITE else {}
+    except Exception: old={}
+    C=old.get('candles') or {};bk=old.get('basket') or {};shut=closed(NOW);hourly=NOW.timestamp()-(old.get('dayAt') or 0)>3300 or not C.get('1day')
+    if not C: 
+        try: C=json.load(open(HERE+'/seed.json'))
+        except Exception: pass
+    fresh=not shut or not old
+    if fresh:
+        for k,n in(('15min',200),('1h',300),('4h',400),('1day',400)):
+            if k=='1day' and not hourly: continue
+            try: C[k]=merge(C.get(k) or [],series(k,n if len(C.get(k) or [])<150 else 30))
+            except Exception as e: LOG.append(k+': '+str(e)[:140])
+        if hourly:
+            try:
+                for k,q in td('quote',symbol='UUP,TLT').items(): bk[k]=float(q['percent_change'])
+            except Exception as e: LOG.append('dollar and bonds: '+str(e)[:100])
+    N=news(old.get('news') or []);E=calendar(old.get('events') or [])
+    if not(C.get('4h') and C.get('1day')): sys.exit('No candles. Check TWELVE_DATA_KEY. '+'; '.join(LOG))
+    A=analyse(C,N,E,bk);chg=old.get('changes') or [];o=old.get('view') or {};msg=[]
+    if o.get('bias') and o['bias']!=A['bias']: msg.append(f"Bias changed from {o['bias']} to {A['bias']}. {A['headline']}.")
+    for l in o.get('levels') or []:
+        if l['side']=='support' and A['price']<l['lo'] or l['side']=='resistance' and A['price']>l['hi']: msg.append(f"{l['side'].capitalize()} {fm(l['near'])} broke. Gold is at {fm(A['price'])}.")
+    if o and A['fast'] and not o.get('fast'): msg.append('Gold is moving fast, now at '+fm(A['price'])+'.')
+    prev={n['id'] for n in old.get('news') or []}
+    if old: msg+= [f"News ({n['cat']}, impact {n['impact']}/5): {n['title']}" for n in N if n['id'] not in prev and n['impact']>=4][:3]
+    soon=[e for e in E if e['impact']>=5 and 0<(dt.datetime.fromisoformat(e['at'].replace('Z','+00:00'))-NOW).total_seconds()<=1800 and e['at'] not in(old.get('warned') or [])]
+    msg+=[f"{e['name']} comes out within 30 minutes. {e['why']}" for e in soon]
+    if msg: tell('Gold Watch\n'+'\n'.join(msg[:6]))
+    chg=[dict(at=iso(NOW),text=t,price=A['price']) for t in msg]+chg
+    out=dict(dayAt=NOW.timestamp() if hourly and fresh else old.get('dayAt') or 0,at=iso(NOW),closed=shut,view=A,candles=C,basket=bk,news=N,events=E,changes=chg[:40],warned=[e['at'] for e in soon]+(old.get('warned') or [])[:20],tested=M['tested'],problems=LOG)
+    json.dump(out,open(HERE+'/site/data.json','w'),separators=(',',':'));print(A['price'],A['bias'],A['headline'],len(N),'news',len(E),'events',LOG)
+if __name__=='__main__': main()
