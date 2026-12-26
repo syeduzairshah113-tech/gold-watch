@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gold Watch</title>
+<meta name="description" content="Live gold monitor: price, news, levels with a tested chance to hold, and what to watch next.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..110,400..850&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0b1214;--pan:#121b1e;--ln:#243237;--ink:#e9eeec;--mut:#93a4a5;--gold:#e9c46a;--up:#35c493;--dn:#f2665c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p,ul{margin:0;padding:0}ul{list-style:none}h2{font-size:20px;line-height:1.15;font-weight:750}h3{font-size:15px;font-weight:700}
+.mut{color:var(--mut)}.up{color:var(--up)}.dn{color:var(--dn)}.gd{color:var(--gold)}.sm{font-size:13px}.num{font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}button{min-height:44px;padding:0 16px;border:1px solid var(--ln);background:var(--pan);border-radius:5px;font-weight:650;cursor:pointer}
+button.p{background:var(--gold);border-color:var(--gold);color:#1b1606}button:disabled{opacity:.55;cursor:wait}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+main{max-width:1680px;margin:auto;padding:0 16px 48px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script>addEventListener('error',e=>console.log(e.message))</script>
+</head>
+<body>
+<style>.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 28px;padding:14px 16px;max-width:1680px;margin:auto}
+.top h1{font-size:17px;font-weight:800}.px{font-size:40px;font-weight:800;line-height:1;letter-spacing:-.01em}
+.top .r{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.dot{display:inline-block;width:9px;height:9px;border-radius:9px;background:var(--mut);margin-right:7px}.dot.on{background:var(--up);animation:pl 2s infinite}@keyframes pl{50%{opacity:.3}}
+#bk{display:flex;gap:18px;flex-wrap:wrap}
+@media(max-width:700px){.top .r{margin-left:0;width:100%}.top .r button{flex:1}}
+</style>
+<header class="top"><h1>Gold Watch</h1><div class="px num" id="px">…</div><div><div class="num" id="chg"></div><div class="sm mut" id="lv"><i class="dot"></i>Connecting</div></div><div id="bk" class="sm num"></div><div class="r"><span class="sm mut" id="scan"></span></div></header>
+<main>
+<style>
+.desk{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:14px}
+.pn{background:var(--pan);border:1px solid var(--ln);border-radius:8px}
+.tb{display:flex;gap:4px;padding:8px;flex-wrap:wrap;align-items:center}.tb button{min-height:36px;padding:0 13px;border:0;background:none;color:var(--mut)}.tb button[aria-pressed=true]{background:var(--ln);color:var(--ink)}.tb label{margin-left:auto;padding:0 8px;display:flex;gap:7px;align-items:center;cursor:pointer}
+#cw{position:relative;height:min(56vh,560px);min-height:360px}#ch{position:absolute;inset:0}#ov{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2}#ov i{position:absolute;left:0;right:62px;opacity:.14}
+.news{display:flex;flex-direction:column;max-height:calc(min(56vh,560px) + 54px);min-height:414px}.news header{padding:13px 16px 10px;border-bottom:1px solid var(--ln)}#nw{overflow:auto;flex:1}
+#nw li{padding:12px 16px;border-bottom:1px solid var(--ln)}#nw a,#src a{color:inherit;text-decoration-color:var(--mut);text-underline-offset:3px}#nw .m{display:flex;gap:10px;flex-wrap:wrap}#nw h3{line-height:1.3;margin:3px 0}
+#nw li.new{animation:fl 2.5s}@keyframes fl{0%{background:#4a4120}}
+@media(max-width:1000px){.desk{grid-template-columns:minmax(0,1fr)}.news{max-height:460px}}
+</style>
+<div class="desk"><section class="pn"><div class="tb" id="tb"></div><div id="cw"><div id="ch"></div><div id="ov"></div></div></section>
+<section class="pn news"><header><h2>News</h2><p class="sm mut" id="ns">Loading</p><p class="sm" style="margin-top:4px"><a href="https://www.financialjuice.com/home" target="_blank" rel="noopener" style="color:var(--gold)">Open FinancialJuice for instant headlines</a></p></header><ul id="nw"></ul></section></div>
+
+<style>
+.ver{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:36px;padding:34px 4px 30px}.ver .hd{font-size:clamp(26px,3.4vw,42px);font-weight:800;line-height:1.08;margin:8px 0 12px;text-wrap:balance}
+.pb{display:grid;grid-template-columns:62px minmax(0,1fr) 46px;gap:10px;align-items:center;margin:9px 0}.pb div{height:26px;background:var(--ln);border-radius:4px;overflow:hidden}.pb i{display:block;height:100%}.pb b{text-align:right;font-size:18px}
+@media(max-width:860px){.ver{grid-template-columns:minmax(0,1fr);gap:20px}}
+</style>
+<section class="ver"><div><p id="vb" class="gd" style="font-weight:700"></p><p class="hd" id="vh">Reading the market</p><p id="vs" style="max-width:70ch;font-size:16px"></p><p class="sm mut" id="vm" style="margin-top:10px"></p></div><div><h2>Next trading day, from history</h2><div id="vp" style="margin-top:12px"></div><p class="sm mut" id="vn"></p></div></section>
+
+<style>
+.g3{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:14px}.bx{padding:18px}.bx>h2{margin-bottom:4px}.ft a{color:inherit}
+table{width:100%;border-collapse:collapse;margin-top:10px}th{text-align:left;font-weight:500;color:var(--mut);font-size:13px;padding:6px 8px 6px 0}td{padding:9px 8px 9px 0;border-top:1px solid var(--ln);vertical-align:top}td.n,th.n{text-align:right;padding-right:0}tr.now td{color:var(--gold);font-weight:700;border-top:2px solid var(--gold)}
+.hb{display:inline-block;width:64px;height:8px;background:var(--ln);border-radius:4px;overflow:hidden;margin-right:8px;vertical-align:middle}.hb i{display:block;height:100%}
+.mv{display:grid;grid-template-columns:112px minmax(0,1fr) 62px;gap:10px;align-items:center;padding:6px 0}.mv div{height:14px}.mv i{display:block;height:100%;border-radius:0 3px 3px 0}.mv b{text-align:right}
+.st{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}.st b{display:block;font-size:17px}
+@media(max-width:1000px){.g3{grid-template-columns:minmax(0,1fr)}}@media(max-width:560px){.st{grid-template-columns:repeat(2,minmax(0,1fr))}.hb{display:none}.bx{padding:16px 14px}}
+</style>
+<div class="g3"><section class="pn bx"><h2>Support and resistance, with the chance to hold</h2><p class="sm mut">A model trained on past gold levels scores each one. Hold means it bounces as far as the stop distance before breaking, so a coin flip is 50%.</p><table class="num"><thead><tr><th>Level</th><th>Type</th><th>Holds</th><th class="n">Away</th></tr></thead><tbody id="lt"></tbody></table><p class="sm" id="spd" style="margin-top:12px"></p></section>
+<section class="pn bx"><h2>How far it can run</h2><p class="sm mut" id="ma"></p><div id="mv" class="num" style="margin-top:10px"></div><h2 style="margin-top:22px">Trend by timeframe</h2><div class="st" id="st"></div></section></div>
+
+<style>
+.ag{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}.ag header{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}.ag li{padding:10px 0;border-top:1px solid var(--ln)}.ag li h3{display:flex;justify-content:space-between;gap:12px}
+@media(max-width:860px){.ag{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="ag"><section class="pn bx"><h2>What the engine sees</h2><ul id="d1" style="margin-top:10px"></ul></section>
+<section class="pn bx"><h2>If this, then that</h2><ul id="sc" style="margin-top:10px"></ul></section>
+<section class="pn bx"><h2>Coming up</h2><ul id="ev" style="margin-top:10px"></ul></section>
+<section class="pn bx"><h2>What changed</h2><ul id="lg" style="margin-top:10px"></ul></section></div>
+<p class="ft sm mut" style="margin-top:26px;max-width:95ch" id="ft"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
