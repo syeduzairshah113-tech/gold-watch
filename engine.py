@@ -62,10 +62,20 @@ def rss(raw):
         if t.tzinfo is None: t=t.replace(tzinfo=UTC)
         yield html.unescape(g('title')),g('link'),t
 MAYBE=[];DONE=set()
+ME=r'iran|tehran|hormuz|israel|gaza|lebanon|hezbollah|houthi|yemen|red sea|gulf|qatar|saudi|iraq|middle east|west asia'
+UK=r'ukrain|russia|kyiv|kiev|moscow|putin|zelensk'
 def calm(n):
-    """the Ukraine war is old news for gold, so it never counts as a big shock on its own"""
-    if re.search(r'ukrain|russia|kyiv|moscow',n['title'],re.I) and not re.search(r'iran|hormuz|israel|gulf|nato|nuclear|gold|fed\b',n['title'],re.I): n['impact']=min(n['impact'],2)
+    """Which war matters. The Middle East moves gold through oil and fear. Ukraine is old news for gold, so it is shown as neutral
+    and left out of the balance, unless NATO or nuclear weapons are involved."""
+    if n['cat'] in('War','Middle East','Ukraine'):
+        t=n['title']
+        if re.search(ME,t,re.I): n['cat']='Middle East'
+        elif re.search(UK,t,re.I):
+            n['cat']='Ukraine'
+            if re.search(r'\bnato\b|nuclear',t,re.I): n['impact']=min(n['impact'],3)
+            else: n.update(dir='flat',impact=2,why='Gold is used to this war, so it is not moving price much now.')
     return n
+WT={'Fed':8,'Data':8,'Middle East':6,'Dollar':5,'Gold':2}
 def news(old):
     got=[]
     slot=NOW.minute//15%2
@@ -93,16 +103,18 @@ def news(old):
         seen.append(k);items.append(dict(id=hashlib.md5(u.encode()).hexdigest()[:10],ts=iso(ts),title=t[:180],src=src or 'Federal Reserve',url=u,seen=iso(NOW),**j))
     out=[];cnt={}
     for n in sorted(items,key=lambda n:n['ts'],reverse=True):
-        calm(n);ukr=n['cat']=='War' and n['impact']==2;k='Ukraine' if ukr else n['cat'];cnt[k]=cnt.get(k,0)+1
+        calm(n);k=n['cat'];cnt[k]=cnt.get(k,0)+1
         if n['cat']=='Other' and not n.get('ai'): MAYBE.append(n)
-        if n['impact']>=2 and cnt[k]<={'Ukraine':3,'War':8,'Gold':8,'Speech':5}.get(k,12): out.append(n)
+        if n['impact']>=2 and cnt[k]<={'Ukraine':1,'Middle East':8,'War':3,'Gold':8,'Speech':5}.get(k,12): out.append(n)
     return out[:60]
-def lean(N):
+def topics(N):
+    """net push per topic over the last 36 hours; newer and bigger headlines count more, and each topic has a ceiling"""
     c={}
     for n in N:
         h=(NOW-dt.datetime.fromisoformat(n['ts'].replace('Z','+00:00'))).total_seconds()/3600
         if h<36 and n['dir']!='flat': c[n['cat']]=c.get(n['cat'],0)+(1 if n['dir']=='up' else -1)*n['impact']*math.exp(-h/12)
-    return round(sum(max(-5,min(5,v)) for v in c.values()),1)
+    return {t:round(max(-WT.get(t,3),min(WT.get(t,3),v)),1) for t,v in c.items()}
+def lean(N): return round(sum(topics(N).values()),1)
 # ---------- calendar ----------
 WHY=[('FOMC|Federal Funds|Fed Chair|Minutes','Tough talk on inflation would hurt gold, a softer tone would help it.'),('CPI|PCE|PPI','A hot number hurts gold, a cool one helps.'),('Non-Farm|Employment|ADP|JOLTS','Strong jobs hurt gold, weak jobs help.'),('Unemployment Claims','More claims than expected can help gold.'),('ISM|PMI|Retail|GDP|Confidence|Sentiment','Strong data lifts the dollar and can hurt gold.')]
 def calendar(old):
@@ -205,6 +217,8 @@ def analyse(C,N,E,bk,old=()):
     if S and R: X.append((f"Price stays between {fm(S[0]['near'])} and {fm(R[0]['near'])}",f"It is a ${fm(R[0]['near']-S[0]['near'])} range, about {(R[0]['near']-S[0]['near'])/aD:.1f} normal days wide."))
     if nx: X.append((nx['name']+' comes out',nx['why']))
     P=[('Daily trend',T['1day'],d),('4-hour trend',T['4h'],h),('1-hour trend',T.get('1h','Mixed'),o),('Speed',f'{abs(sp):.1f} times the normal 4-hour range over the last day',(1 if sp>1 else -1 if sp<-1 else 0)),('News balance',f'{nl:+.0f} (above +3 helps gold, below -3 hurts it)',(1 if nl>3 else -1 if nl<-3 else 0))]
+    for t,q in sorted(topics(N).items(),key=lambda x:-abs(x[1]))[:4]:
+        if abs(q)>=1.5: P.append(('News: '+t,('Pushing gold '+('up' if q>0 else 'down'))+f', strength {abs(q):.0f} of {WT.get(t,3)}.',1 if q>0 else -1))
     for k,nm,sg,g in(('UUP','US dollar fund',-1,'A rising dollar usually hurts gold.'),('TLT','US bond fund',1,'Falling bonds mean higher yields, which hurt gold.')):
         if k in bk: q=bk[k];P.append((nm,f'{q:+.2f}% last session. {g}',(sg if q>.15 else -sg if q<-.15 else 0)))
     return dict(price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,levels1=L1,ideas=I,scenarios=X,points=P,lean=nl)

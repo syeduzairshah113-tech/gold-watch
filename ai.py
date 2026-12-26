@@ -18,6 +18,7 @@ How gold reacts:
 - Fed or US rate hikes, hawkish Fed, hot US inflation, strong US jobs or sales, fewer jobless claims, rising yields, rising dollar: down.
 - Fed or US rate cuts, fewer hikes, dovish Fed, cool US inflation, weak US jobs, more jobless claims, weak US factory data, falling yields, falling dollar: up.
 - War starting or getting worse, a truce failing or refused, new attacks: up. A truce agreed, peace talks making progress: down.
+- The Ukraine war is old news for gold: flat, unless NATO or nuclear weapons are involved. The Fed and the Middle East matter most.
 - Central banks buying gold: up. Central banks selling gold: down.
 - A headline that only reports what the gold price already did, a price forecast, an opinion, local shop prices, company shares, or another country's rates: flat.
 impact: 1 = none, 2 = small, 3 = medium, 4 = large (Fed, US inflation, US jobs), 5 = shock such as a surprise decision or a new war.
