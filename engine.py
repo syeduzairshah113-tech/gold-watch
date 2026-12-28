@@ -181,9 +181,16 @@ def ideas(B,L,p,v,aD,old):
                     tch+=1;ext=min(ext,b[3]) if d>0 else max(ext,b[2])
                     if d*(b[4]-far)<0: s.update(state='broken',endAt=b[0]);break
                     if d*(b[4]-near)>0 and d*(b[4]-b[1])>0:
-                        st=(min(ext,far) if d>0 else max(ext,far))-d*.1*a;s.update(state='confirmed',okAt=b[0],entry=round(b[4],1),stop=round(st,1),target=round(2*b[4]-st,1))
+                        st=(min(ext,far) if d>0 else max(ext,far))-d*.1*a;s.update(state='confirmed',okAt=b[0],entry=round(b[4],1),stop=round(st,1),target=round(2*b[4]-st,1));s.pop('fill',None);s.pop('small',None)
+                        if s.get('trend',0)<=0:
+                            # against the trend: small target only, entry on a pullback to half of the bounce, stop at most 15 dollars (207 cases 2025-26: 41% hit, +0.14R)
+                            e=(b[4]+ext)/2;w=min(15,max(5,abs(e-ext)+1));s.update(small=1,wait=0,entry=round(e,1),stop=round(e-d*w,1),target=round(e+d*15,1))
                     elif tch>=3: s.update(state='expired',endAt=b[0]);break
+                elif s.get('small') and not s.get('fill') and not(b[3]<=s['entry'] if d>0 else b[2]>=s['entry']):
+                    s['wait']+=1
+                    if s['wait']>=8: s.update(state='expired',endAt=b[0]);break
                 elif (b[3]<=s['stop'] if d>0 else b[2]>=s['stop']): s.update(state='lost',endAt=b[0]);break
+                elif s.get('small') and not s.get('fill'): s['fill']=b[0]
                 elif (b[2]>=s['target'] if d>0 else b[3]<=s['target']): s.update(state='won',endAt=b[0]);break
             q=s
         keep.append(q)
@@ -375,7 +382,7 @@ def main():
     for q in A['ideas']:
         z=f"{q['side'].capitalize()} zone {fm(q['lo'])} to {fm(q['hi'])}"
         if was.get(q['id'],'waiting')!=q['state']:
-            t={'touched':'was reached. Wait for a 1-hour candle to close back out.','confirmed':f"was confirmed. Stop would be {q.get('stop')}, first target {q.get('target')}.",'won':'worked, first target reached.','lost':'failed, stop reached.','broken':'broke before it was confirmed.','expired':'was touched but never confirmed.'}.get(q['state'])
+            t={'touched':'was reached. Wait for a 1-hour candle to close back out.','confirmed':(f"bounced against the trend. Small idea only: {q['side']} near {q.get('entry')}, stop {q.get('stop')}, target {q.get('target')}." if q.get('small') else 'held on the 1-hour close, with the trend.'),'won':'worked, target reached.','lost':'failed, stop reached.','broken':'broke before it was confirmed.','expired':'was touched but never confirmed.'}.get(q['state'])
             if t: msg.append(z+' '+t)
     say=old.get('ai') or {}
     if AI:
