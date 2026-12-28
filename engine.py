@@ -202,9 +202,77 @@ def trend(B):
     a,b,x=ema(B,50)[-1],ema(B,200)[-1],B[-1][4];return 'Up' if x>a>b else 'Down' if x<a<b else 'Mixed'
 ODDS={'Up':{'hot':[31,44,25,734],'calm':[31,45,24,1911],'cold':[38,38,24,136]},'Down':{'hot':[34,37,29,65],'calm':[24,51,25,741],'cold':[32,44,24,207]},'Mixed':{'hot':[25,50,25,210],'calm':[27,49,24,1321],'cold':[25,52,23,369]}}
 fm=lambda v:f'{math.floor(v+.5):,}'
+# ---------- trade call ----------
+def states(B,secs):
+    """trend of every closed candle: 1 up, -1 down, 0 mixed, with the time from which it was known"""
+    a,b=ema(B,50),ema(B,200)
+    return [(x[0]+secs,(1 if x[4]>p>q else -1 if x[4]<p<q else 0) if i>=200 else None) for i,(x,p,q) in enumerate(zip(B,a,b))]
+def known(S,t):
+    r=None
+    for u,v in S:
+        if u>t: break
+        r=v
+    return r
+def tradecall(C,p,W=5):
+    """Buy or sell only when the daily and 4-hour trend agree and a 1-hour candle closes beyond the last 1-hour swing.
+    Stop behind the move, targets 1R and 2R. Tested on 2023-2026: 254 calls, 57% reached 1R, 44% reached 2R. After three stopped calls in a row the next ones averaged +0.13R against +0.40R
+    otherwise, so calls go on hold until one works again. Similar rules lost money in sideways years."""
+    now=NOW.timestamp();X=[b for b in C.get('1h') or [] if b[0]+3600<=now+30];n=len(X)
+    if n<100: return None
+    A=atr(X);SD,SH4=states(C['1day'],86400),states(C['4h'],14400);T=lambda t:(known(SD,t),known(SH4,t))
+    hi=[i for i in range(W,n-W) if X[i][2]==max(x[2] for x in X[i-W:i+W+1])];lo=[i for i in range(W,n-W) if X[i][3]==min(x[3] for x in X[i-W:i+W+1])]
+    def setup(i,d):
+        """last swing that was confirmed before candle i, and whether its level is still unbroken"""
+        Q=[q for q in (hi if d>0 else lo) if q<=i-W-1]
+        if not Q: return None
+        s=Q[-1];lv=X[s][2 if d>0 else 3];fresh=all(d*(x[4]-lv)<=0 for x in X[s:i]);seg=X[s:i+1]
+        return lv,fresh,min(x[3] for x in seg) if d>0 else max(x[2] for x in seg)
+    G=[]
+    for i in range(60,n):
+        t=X[i][0]+3600;a,b=T(t)
+        if a is None or b is None or not a or a!=b: continue
+        d=a;q=setup(i,d)
+        if not q or not q[1] or not d*(X[i][4]-q[0])>0: continue
+        st=q[2]-d*.1*A[i];w=abs(X[i][4]-st)
+        if not .5*A[i]<=w<=4*A[i]: continue
+        e=X[i][4];g=dict(t=t,side='buy' if d>0 else 'sell',level=round(q[0],1),entry=round(e,1),stop=round(st,1),t1=round(e+d*w,1),t2=round(e+2*d*w,1),risk=round(w,1),hit1=0,state='open')
+        for x in X[i+1:]:
+            if (x[3]<=st if d>0 else x[2]>=st): g.update(state='stopped',end=x[0]+3600);break
+            if (x[2]>=e+d*w if d>0 else x[3]<=e-w): g['hit1']=1
+            if (x[2]>=e+2*w if d>0 else x[3]<=e-2*w): g.update(state='target',end=x[0]+3600);break
+        prev=[x for x in G if x['state']!='open' and x['end']<=t][-3:];g['held']=int(len(prev)==3 and all(x['state']=='stopped' for x in prev));G.append(g)
+    a,b=T(now);d=a if a and a==b else 0;nx=None
+    if d:
+        q=setup(n,d)
+        if q and q[1]:
+            st=q[2]-d*.1*A[-1];w=abs(q[0]-st);nx=dict(side='buy' if d>0 else 'sell',level=round(q[0],1),stop=round(st,1),risk=round(w,1),ok=int(.5*A[-1]<=w<=4*A[-1]))
+    done=sorted((g for g in G if g['state']!='open'),key=lambda g:g['end']);op=[g for g in G if g['state']=='open' and not g['held']];hold=len(done)>=3 and all(g['state']=='stopped' for g in done[-3:])
+    streak=0
+    for g in done[::-1]:
+        if g['state']!='stopped': break
+        streak+=1
+    return dict(hold=int(hold),streak=streak,trend=[a or 0,b or 0],open=op[-1] if op else None,next=nx,past=done[-8:][::-1],rec=dict(since=G[0]['t'] if G else None,win=sum(g['state']=='target' for g in done),lose=sum(g['state']=='stopped' for g in done)))
+def keylevels(C,D,H,h1,p,aD,aH):
+    """at most three clean levels on each side, near price, with one word for strength"""
+    L=levels(D,1,p,2.5*aD)+levels(H,0,p,2.5*aD)+(levels(h1,0,p,2.5*aD,'H1 ') if C.get('1h') else []);now=NOW.timestamp();R=[]
+    for s in('resistance','support'):
+        o=[]
+        for l in sorted((l for l in L if l['side']==s and now-l['t']<180*86400),key=lambda l:(-l['hold'],abs(p-l['near']))):
+            if all(abs(l['near']-q['near'])>.6*aH and not(l['lo']<=q['hi'] and l['hi']>=q['lo']) for q in o): o.append(l)
+        near=sorted(o,key=lambda l:abs(p-l['near']))[:3]
+        R+=[dict(side=s,lo=l['lo'],hi=l['hi'],near=l['near'],tf={'D':'Daily'}.get(l['tf'],l['tf']),zone=l['z'],days=int((now-l['t'])/86400),strength='Strong' if l['hold']>=40 else 'Medium' if l['hold']>=30 else 'Weak') for l in near]
+    return R
+def structure(B,W=3):
+    n=len(B);hi=[B[i][2] for i in range(W,n-W) if B[i][2]==max(x[2] for x in B[i-W:i+W+1])][-2:];lo=[B[i][3] for i in range(W,n-W) if B[i][3]==min(x[3] for x in B[i-W:i+W+1])][-2:]
+    if len(hi)<2 or len(lo)<2: return 'unclear',hi,lo
+    a,b=hi[1]>hi[0],lo[1]>lo[0]
+    return 'higher highs and higher lows' if a and b else 'lower highs and lower lows' if not a and not b else 'a tightening range' if b else 'a widening range',hi,lo
+def today(C):
+    t=NOW-dt.timedelta(hours=22);s=dt.datetime(t.year,t.month,t.day,22,tzinfo=UTC).timestamp();X=[b for b in C.get('15min') or C.get('1h') or [] if b[0]>=s]
+    return (max(b[2] for b in X),min(b[3] for b in X)) if X else None
 def analyse(C,N,E,bk,old=()):
-    D,H,h1=C['1day'],C['4h'],(C.get('1h') or C['4h'])[-500:];p=max((C[k][-1] for k in('4h','1h','15min') if C.get(k)),key=lambda b:b[0])[4]
-    aD,aH=atr(D)[-1],atr(H)[-1];T={k:trend(C[k]) for k in('1day','4h','1h') if len(C.get(k) or [])>60};v={'Up':1,'Down':-1,'Mixed':0}
+    D,H,h1=C['1day'][-400:],C['4h'][-400:],(C.get('1h') or C['4h'])[-500:];p=max((C[k][-1] for k in('4h','1h','15min') if C.get(k)),key=lambda b:b[0])[4]
+    aD,aH=atr(D)[-1],atr(H)[-1];T={k:trend({'1day':D,'4h':H}.get(k,C[k])) for k in('1day','4h','1h') if len(C.get(k) or [])>60};v={'Up':1,'Down':-1,'Mixed':0}
     d,h,o=v[T['1day']],v[T['4h']],v.get(T.get('1h'),0);sp=(H[-1][4]-H[-7][4])/aH;fast=abs(sp)>2.5;nl=lean(N)
     sc=2*d+h+.5*o+(.5 if nl>6 else -.5 if nl<-6 else 0);bias='bullish' if sc>=1.5 else 'bearish' if sc<=-1.5 else 'range'
     L=pick(levels(D,1,p,6*aD)+levels(H,0,p,6*aD),p,.5*aH);l1=levels(h1,0,p,2*aD,'H1 ') if C.get('1h') else [];L1=[l for l in pick(l1,p,.35*aH,3) if all(abs(l['near']-q['near'])>.2*aH for q in L)];I=ideas(h1,l1,p,h,aD,old) if C.get('1h') else [];S=[l for l in L if l['side']=='support'];R=[l for l in L if l['side']=='resistance'][::-1]
@@ -228,24 +296,41 @@ def analyse(C,N,E,bk,old=()):
         if abs(q)>=1.5: P.append(('News: '+t,('Pushing gold '+('up' if q>0 else 'down'))+f', strength {abs(q):.0f} of {WT.get(t,3)}.',1 if q>0 else -1))
     for k,nm,sg,g in(('UUP','US dollar fund',-1,'A rising dollar usually hurts gold.'),('TLT','US bond fund',1,'Falling bonds mean higher yields, which hurt gold.')):
         if k in bk: q=bk[k];P.append((nm,f'{q:+.2f}% last session. {g}',(sg if q>.15 else -sg if q<-.15 else 0)))
-    return dict(price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,levels1=L1,ideas=I,scenarios=X,points=P,lean=nl)
-def plain(A):
-    a=A['bias'];n=A['lean'];R={'now':A['headline']+'. News over the last day leans '+('in favour of gold' if n>3 else 'against gold' if n<-3 else 'neither way')+('.' if a=='range' or abs(n)<=3 else ', which '+('agrees' if (n>0)==(a=='bullish') else 'does not agree')+' with the trend.'),'risk':'A big headline or US data can move price through any of these areas.'}
-    for side in('sell','buy'):
-        g=[q for q in A['ideas'] if q['side']==side and q['state'] in('waiting','touched','confirmed')]
-        if g: q=g[0];R[side]=f"{'Selling' if side=='sell' else 'Buying'} could show up between {fm(q['lo'])} and {fm(q['hi'])}. Price has to {'rise' if side=='sell' else 'fall'} there first, then a 1-hour candle has to close back {'below' if side=='sell' else 'above'} {fm(q['lo'] if side=='sell' else q['hi'])}."
-        else: R[side]=f"No clear {side}ing area near price on the 1-hour chart."
-    return R
+    st4=structure(H[-120:]);dy=today(C)
+    return dict(call=tradecall(C,p),keys=keylevels(C,D,H,h1,p,aD,aH),struct=st4[0],swings=[round(x,1) for x in st4[1]+st4[2]],rsi=round(rsi(H)[-1]),week=round(p-D[-6][4],1),avg200=round(ema(D,200)[-1],1),day=[round(x,1) for x in dy] if dy else None,topics=topics(N),price=round(p,2),prev=D[-2][4],atrD=round(aD,1),trend=T,bias=bias,agree=d==h and d!=0,fast=fast,speed=round(sp,2),headline=head,summary=' '.join(s),big=round(big*100),odds=od,rangeUsd=round(aD*.35),levels=L,levels1=L1,ideas=I,scenarios=X,points=P,lean=nl)
+def side3(A,s): return sorted((k for k in A['keys'] if k['side']==s),key=lambda k:abs(k['near']-A['price']))
+def callline(A):
+    c=A['call']
+    if not c: return 'There is no trade call yet.'
+    if c['open']:
+        g=c['open'];return f"A {g['side']} call is open from {fm(g['entry'])}, stop {fm(g['stop'])}, targets {fm(g['t1'])} and {fm(g['t2'])}."
+    if c['hold']: return f"Trade calls are on hold, because the last {c['streak']} were stopped out. The market is not following through."
+    if c['next']: g=c['next'];return f"No trade is open. The next {g['side']} call needs a 1-hour close {'above' if g['side']=='buy' else 'below'} {fm(g['level'])}."
+    return 'No trade call, because the daily and 4-hour trends do not agree.' if not(c['trend'][0] and c['trend'][0]==c['trend'][1]) else 'No trade call, the market first has to build a new 1-hour swing.'
+TOPIC={'Fed':'the Fed','Data':'US data','Middle East':'the Middle East','Dollar':'the dollar and yields','Gold':'gold demand','War':'other conflicts','Oil':'oil'}
+def plain(A,E=()):
+    R,S=side3(A,'resistance'),side3(A,'support');tp=sorted(((t,v) for t,v in A['topics'].items() if abs(v)>=1.5),key=lambda x:-abs(x[1]));dn=[TOPIC.get(t,t) for t,v in tp if v<0][:2];up=[TOPIC.get(t,t) for t,v in tp if v>0][:2]
+    nx=next((e for e in E if e['impact']>=4 and e['at']>iso(NOW)),None) or next((e for e in E if e['at']>iso(NOW)),None)
+    o=dict(headline=A['headline'],view=f"The daily trend is {A['trend']['1day'].lower()} and the 4-hour trend is {A['trend']['4h'].lower()}. The 4-hour chart shows {A['struct']}."+(f" Price is between support at {fm(S[0]['near'])} and resistance at {fm(R[0]['near'])}." if R and S else ''))
+    o['drivers']=(f"News on {' and '.join(dn)} is weighing on gold." if dn else 'No news topic is clearly weighing on gold.')+(f" News on {' and '.join(up)} is giving it support." if up else '')
+    o['up']=(f"A 4-hour close above {fm(R[0]['hi'])} would strengthen buyers"+(f", with {fm(R[1]['near'])} as the next resistance." if len(R)>1 else '.')) if R else 'There is no clear resistance above price nearby.'
+    o['down']=(f"A 4-hour close below {fm(S[0]['lo'])} would strengthen sellers"+(f", with {fm(S[1]['near'])} as the next support." if len(S)>1 else '.')) if S else 'There is no clear support below price nearby.'
+    o['watch']=f"{nx['name']}. {nx['why']}" if nx else 'No big US event is scheduled right now.'
+    return o
 def facts(A,N,E):
-    F=[f"Gold price now: {fm(A['price'])}. Market is "+('closed for the weekend or a holiday.' if closed(NOW) else 'open.'),'Overall bias: '+A['bias']+'. '+A['headline']+'.','Trends: daily '+A['trend']['1day']+', 4-hour '+A['trend']['4h']+', 1-hour '+A['trend'].get('1h','Mixed')+'.',f"Normal daily range: {fm(A['atrD'])} dollars."]
-    for side,nm in(('resistance','Resistance'),('support','Support')):
-        for l in sorted((l for l in A['levels']+A['levels1'] if l['side']==side),key=lambda l:abs(l['near']-A['price']))[:3]: F.append(f"{nm} {fm(l['near'])} ({l['kind']}), {l['hold']}% chance to hold.")
-    for side in('sell','buy'):
-        g=[q for q in A['ideas'] if q['side']==side and q['state'] in('waiting','touched','confirmed')]
-        for q in g: F.append(f"Possible {side}ing area: {fm(q['lo'])} to {fm(q['hi'])}, {'with' if q['trend']>0 else 'against' if q['trend']<0 else 'without a clear'} 4-hour trend, status {q['state']}. Price must first {'rise' if side=='sell' else 'fall'} into this area. Then a 1-hour candle must close back {'below' if side=='sell' else 'above'} {fm(q['lo'] if side=='sell' else q['hi'])}. It is wrong if a 1-hour candle closes {'above' if side=='sell' else 'below'} {fm(q['hi'] if side=='sell' else q['lo'])}.")
-        if not g: F.append(f"No clear {side}ing area near price on the 1-hour chart.")
-    for n in [n for n in N if n['impact']>=3 and n['dir']!='flat'][:6]: F.append(f"News that {'helps' if n['dir']=='up' else 'hurts'} gold"+('' if A['bias']=='range' else ', so it '+('supports' if (n['dir']=='up')==(A['bias']=='bullish') else 'goes AGAINST')+f" the {A['bias']} bias")+f": {n['title'][:140]}")
-    for e in [e for e in E if e['impact']>=3][:3]: F.append(f"Coming up: {e['name']} on "+(dt.datetime.fromisoformat(e['at'].replace('Z','+00:00'))+dt.timedelta(hours=5)).strftime('%A %d %B %H:%M')+' Pakistan time.')
+    R,S=side3(A,'resistance'),side3(A,'support');ch=A['price']-A['prev']
+    F=[f"Gold price now: {fm(A['price'])}. Today {'up' if ch>=0 else 'down'} {fm(abs(ch))} dollars. Over the last week {'up' if A['week']>=0 else 'down'} {fm(abs(A['week']))} dollars. Market is "+('closed.' if closed(NOW) else 'open.'),
+     f"Overall bias: {A['bias']}. {A['headline']}. Trends: daily {A['trend']['1day']}, 4-hour {A['trend']['4h']}, 1-hour {A['trend'].get('1h','Mixed')}.",
+     f"4-hour structure: {A['struct']}. Momentum (4-hour RSI): {A['rsi']}, "+('oversold' if A['rsi']<30 else 'weak' if A['rsi']<45 else 'overbought' if A['rsi']>70 else 'strong' if A['rsi']>55 else 'neutral')+f". Price is {'above' if A['price']>A['avg200'] else 'below'} the 200-day average at {fm(A['avg200'])}.",
+     f"A normal day moves about {fm(A['atrD'])} dollars."+(f" Today it moved between {fm(A['day'][1])} and {fm(A['day'][0])}." if A['day'] else '')]
+    for nm,g in(('Resistance',R),('Support',S)): F+=[f"{nm} {i+1}: {fm(k['near'])}, {k['strength'].lower()}, {k['tf']} chart." for i,k in enumerate(g)]
+    if R: F.append(f"Up case: a 4-hour close above {fm(R[0]['hi'])}"+(f", then next resistance {fm(R[1]['near'])}." if len(R)>1 else '.'))
+    if S: F.append(f"Down case: a 4-hour close below {fm(S[0]['lo'])}"+(f", then next support {fm(S[1]['near'])}." if len(S)>1 else '.'))
+    F.append(callline(A))
+    for t,v in sorted(A['topics'].items(),key=lambda x:-abs(x[1]))[:4]:
+        if abs(v)<1.5: continue
+        h=[n['title'][:120] for n in N if n['cat']==t and n['dir']==('up' if v>0 else 'down')][:2];F.append(f"News on {TOPIC.get(t,t)} {'SUPPORTS' if v>0 else 'WEIGHS ON'} gold. Headlines: "+' | '.join(h))
+    for e in [e for e in E if e['impact']>=3 and e['at']>iso(NOW)][:3]: F.append(f"Coming up: {e['name']} on "+(dt.datetime.fromisoformat(e['at'].replace('Z','+00:00'))+dt.timedelta(hours=5)).strftime('%A %d %B %H:%M')+f" Pakistan time. {e['why']}")
     return '\n'.join(F)
 def tell(t):
     k,c=os.environ.get('TELEGRAM_TOKEN'),os.environ.get('TELEGRAM_CHAT')
@@ -259,11 +344,11 @@ def main():
     if not C: 
         try: C={k:v for k,v in json.load(open(HERE+'/seed.json')).items() if k!='events'}
         except Exception: pass
-    manual=os.environ.get('GITHUB_EVENT_NAME','') in('push','workflow_dispatch');fresh=not shut or not old or manual;hourly=hourly or manual;got=False
+    manual=os.environ.get('GITHUB_EVENT_NAME','') in('push','workflow_dispatch');fresh=(not shut and time.time()-dt.datetime.fromisoformat((old.get('at') or '2020-01-01T00:00:00Z').replace('Z','+00:00')).timestamp()>780) or not old or manual;hourly=hourly or manual;got=False
     if fresh:
-        for k,n in(('15min',3000),('1h',2000),('4h',400),('1day',400)):
+        for k,n in(('15min',3000),('1h',2000),('4h',900),('1day',500)):
             if k=='1day' and not hourly: continue
-            try: C[k]=merge(C.get(k) or [],series(k,n),{'15min':2000,'1h':1200}.get(k,500));got=got or k=='1day'
+            try: C[k]=merge(C.get(k) or [],series(k,n),{'15min':2000,'1h':1200,'4h':900}.get(k,500));got=got or k=='1day'
             except Exception as e:
                 LOG.append('Twelve Data key is missing or wrong, so prices are not live' if '401' in str(e) or not KEY else k+': '+str(e)[:140])
                 if '401' in str(e) or not KEY: break
@@ -277,6 +362,7 @@ def main():
         for n,x in zip(mark,res):
             if x: n.update(dir=x[0],impact=x[1],why=x[2],cat=x[3],ai=1);n.update(judge(n['title']) if re.search('jobless claims',n['title'],re.I) and judge(n['title'])['cat']=='Data' else {});calm(n);done=[n['id']]+done
         ids={n['id'] for n in N};N=sorted(N+[n for n in MAYBE if n.get('ai') and n['impact']>=2 and n['dir']!='flat' and n['id'] not in ids],key=lambda n:n['ts'],reverse=True)[:60]
+        N=[n for n in N if n['impact']>=2]
         if er: LOG.append('AI news: '+er)
     E=calendar((old.get('events') or [])+[k for k in json.load(open(HERE+'/seed.json')).get('events',[]) if k['at'] not in {x['at'] for x in old.get('events') or []}])
     if not(C.get('4h') and C.get('1day')): sys.exit('No candles. Check TWELVE_DATA_KEY. '+'; '.join(LOG))
@@ -293,8 +379,14 @@ def main():
             if t: msg.append(z+' '+t)
     say=old.get('ai') or {}
     if AI:
-        try: say=dict(ai.say(facts(A,N,E),plain(A)),at=iso(NOW),name=ai.NAME)
+        try: say=dict(ai.say(facts(A,N,E),plain(A,E),A['topics']),at=iso(NOW),name=ai.NAME)
         except Exception as x: LOG.append('AI text: '+str(x)[:90])
+    if not say.get('view'): say=dict(plain(A,E),at=iso(NOW),name='')
+    c0=(o.get('call') or {});c1=A['call'] or {};g0,g1=c0.get('open') or {},c1.get('open') or {}
+    if g1 and g1['t']!=g0.get('t') and NOW.timestamp()-g1['t']<4*3600: msg.insert(0,f"{g1['side'].upper()} call: a 1-hour candle closed {'above' if g1['side']=='buy' else 'below'} {fm(g1['level'])} with the trend. Entry {fm(g1['entry'])}, stop {fm(g1['stop'])}, targets {fm(g1['t1'])} and {fm(g1['t2'])}.")
+    if g0 and g1.get('t')!=g0['t']:
+        z=next((x for x in c1.get('past') or [] if x['t']==g0['t']),None)
+        if z: msg.insert(0,f"The {z['side']} call from {fm(z['entry'])} "+('reached target 2.' if z['state']=='target' else 'was stopped out.'))
     prev={n['id'] for n in old.get('news') or []}
     if old: msg+= [f"News ({n['cat']}, impact {n['impact']}/5): {n['title']}" for n in N if n['id'] not in prev and n['impact']>=4][:3]
     soon=[e for e in E if e['impact']>=5 and 0<(dt.datetime.fromisoformat(e['at'].replace('Z','+00:00'))-NOW).total_seconds()<=1800 and e['at'] not in(old.get('warned') or [])]

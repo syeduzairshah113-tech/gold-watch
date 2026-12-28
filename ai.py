@@ -35,21 +35,29 @@ def read(T):
                 if 1<=x['id']<=len(P): out[a+x['id']-1]=(x['effect'],x['impact'],x['why'].strip(),x['topic'])
         except Exception as e: return out,str(e)[:80]
     return out,''
-SAY="""You explain the gold market to a retail trader in simple English. Use ONLY the facts given. Never invent a price, a percentage, a date or a news item. Never tell the trader to buy or sell now and never promise a result.
-now: 2 sentences. First, who is in control on the daily and 4-hour trend. Second, where price is now compared with the nearest support and resistance. Leave news out.
-sell: 1 or 2 sentences on where selling could show up. Say that price must first rise into the area, then what the 1-hour candle must do.
-buy: 1 or 2 sentences on where buying could show up. Say that price must first fall into the area, then what the 1-hour candle must do.
-risk: 1 sentence on what could prove this view wrong or move price suddenly."""
-SS=dict(type='object',properties={k:dict(type='string',maxLength=360) for k in('now','sell','buy','risk')},required=['now','sell','buy','risk'])
+SAY="""You are a senior gold (XAUUSD) analyst writing the desk note for a retail trader. Be direct, calm and specific, in plain English. Use ONLY the facts given. Never invent a price, a percentage, a date or a news item. Do not give orders and do not promise a result. Do not repeat the same point in two fields.
+headline: at most 12 words, the one thing that matters now.
+view: 3 short sentences. Who controls the daily and 4-hour trend, what the 4-hour structure and momentum show, and where price sits between the nearest support and resistance.
+drivers: 2 sentences on why gold is moving, from the news and what it does to gold. A topic that SUPPORTS gold must be described as support, a topic that WEIGHS ON gold as pressure.
+up: 1 sentence. What must happen above price for buyers to take over, and the next level then.
+down: 1 sentence. What must happen below price for sellers to extend, and the next level then.
+watch: 1 sentence on the next event and how it could move gold."""
+SS=dict(type='object',properties=dict(headline=dict(type='string',maxLength=90),**{k:dict(type='string',maxLength=n) for k,n in(('view',420),('drivers',340),('up',200),('down',200),('watch',220))}),required=['headline','view','drivers','up','down','watch'])
 num=lambda s:[float(x.replace(',','')) for x in re.findall(r'\d[\d,]*(?:\.\d+)?',s)]
 def check(txt,facts):
     """every number the model writes must be in the facts"""
     F=num(facts);return [n for n in num(txt) if n>9 and not any(abs(n-f)<=max(.51,0) for f in F)]
-def say(facts,plain):
-    r=ask(SAY,facts,SS,420);bad={k:check(v,facts) for k,v in r.items()}
-    r={k:v.strip() for k,v in r.items() if not bad[k] and v.strip() and not re.search(r'\b(guarantee|buy now|sell now|will definitely)',v,re.I)}
-    for k,w in(('sell',r'\b(rise|rises|reach|reaches|climb|climbs|rally|rallies|enter|enters|move up|moves up)\b'),('buy',r'\b(fall|falls|reach|reaches|drop|drops|dip|dips|enter|enters|decline|declines)\b')):
-        if not re.search(w,r.get(k,''),re.I): r[k]=plain[k]
-    if re.search(r'bearish|sellers',r.get('now',''),re.I) and any(re.search(r'war|conflict|attack|missile|strike|ceasefire|truce',x,re.I) and not re.search(r'against|although|despite|but|however|while',x,re.I) for x in re.split(r'(?<=[.])\s',r.get('now',''))): r.pop('now')
-    own=[k for k in plain if r.get(k,plain[k])==plain[k]]
-    return dict({**plain,**r},own=own)
+TOPICS={'Fed':r'\bfed\b|rate hike|fomc','Middle East':r'middle east|iran|israel|hormuz|hezbollah','Dollar':r'\bdollar\b|yields?\b','Data':r'inflation|\bcpi\b|\bpce\b|payroll'}
+def wrong(txt,T):
+    """true when a sentence says a topic helps gold while the engine measured that it hurts, or the other way round"""
+    for c in re.split(r'[.;,]|\bwhile\b|\bbut\b|\balthough\b|\bhowever\b|\bdespite\b',txt):
+        good=re.search(r'\b(support\w*|lift\w*|help\w*|boost\w*|underpin\w*)\b',c,re.I);bad=re.search(r'\b(weigh\w*|pressur\w*|hurt\w*|drag\w*|cap\w*|headwind\w*)\b',c,re.I)
+        for t,r in TOPICS.items():
+            v=T.get(t,0)
+            if abs(v)>=1.5 and re.search(r,c,re.I) and ((v>0 and bad and not good) or (v<0 and good and not bad)): return True
+    return False
+def say(facts,plain,T=None):
+    r=ask(SAY,facts,SS,560);T=T or {}
+    ok=lambda k,v:v.strip() and not check(v,facts) and not re.search(r'\b(guarantee\w*|will definitely|buy now|sell now)\b',v,re.I) and (k!='up' or re.search(r'\b(above|break\w*|over)\b',v,re.I)) and (k!='down' or re.search(r'\b(below|break\w*|under)\b',v,re.I)) and not(k in('drivers','view','headline') and wrong(v,T))
+    out={k:(r[k].strip() if ok(k,r.get(k,'')) else plain[k]) for k in plain}
+    return dict(out,own=[k for k in plain if out[k]==plain[k]])

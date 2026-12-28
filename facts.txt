@@ -1,20 +1,18 @@
-Gold price now: 3,637. Market is closed for the weekend or a holiday.
-Overall bias: bearish. Sellers control the daily and 4-hour trend.
-Trends: daily Down, 4-hour Down, 1-hour Mixed.
-Normal daily range: 92 dollars.
-Resistance 3,663 (H1 swing high), 26% chance to hold.
-Resistance 3,673 (H1 supply), 45% chance to hold.
-Resistance 3,688 (H4 swing high), 28% chance to hold.
-Support 3,628 (H1 swing low), 26% chance to hold.
-Support 3,605 (H1 swing low), 26% chance to hold.
-Support 3,591 (H1 demand), 45% chance to hold.
-Possible selling area: 3,673 to 3,688, with 4-hour trend, status waiting. Price must first rise into this area. Then a 1-hour candle must close back below 3,673. It is wrong if a 1-hour candle closes above 3,688.
-Possible selling area: 3,699 to 3,712, with 4-hour trend, status waiting. Price must first rise into this area. Then a 1-hour candle must close back below 3,699. It is wrong if a 1-hour candle closes above 3,712.
-Possible buying area: 3,574 to 3,591, against 4-hour trend, status waiting. Price must first fall into this area. Then a 1-hour candle must close back above 3,591. It is wrong if a 1-hour candle closes below 3,574.
-News that hurts gold, so it supports the bearish bias: Fed officials signal more rate hikes as inflation stays hot
-News that helps gold, so it goes AGAINST the bearish bias: Dollar slips as traders await Fed minutes
-News that helps gold, so it goes AGAINST the bearish bias: Iran missile attack hits tanker near Hormuz
-News that hurts gold, so it supports the bearish bias: Israel and Iran agree ceasefire
-Coming up: US consumer confidence on Tuesday 29 December 20:00 Pakistan time.
-Coming up: FOMC Meeting Minutes on Thursday 31 December 00:00 Pakistan time.
-Coming up: Unemployment Claims on Thursday 31 December 18:30 Pakistan time.
+Gold price now: 3,637. Today up 26 dollars. Over the last week down 77 dollars. Market is open.
+Overall bias: bearish. Sellers control the daily and 4-hour trend. Trends: daily Down, 4-hour Down, 1-hour Mixed.
+4-hour structure: a tightening range. Momentum (4-hour RSI): 52, neutral. Price is below the 200-day average at 4,112.
+A normal day moves about 92 dollars.
+Resistance 1: 3,673, strong, H1 chart.
+Resistance 2: 3,699, strong, H1 chart.
+Resistance 3: 3,731, strong, H1 chart.
+Support 1: 3,628, weak, H1 chart.
+Support 2: 3,605, weak, H1 chart.
+Support 3: 3,591, strong, H1 chart.
+Up case: a 4-hour close above 3,688, then next resistance 3,699.
+Down case: a 4-hour close below 3,628, then next support 3,605.
+Trade calls are on hold, because the last 5 were stopped out. The market is not following through.
+News on the Fed WEIGHS ON gold. Headlines: Fed officials signal more rate hikes as inflation stays hot
+News on the dollar and yields SUPPORTS gold. Headlines: Dollar slips as traders await Fed minutes
+Coming up: US consumer confidence on Tuesday 29 December 20:00 Pakistan time. A strong number helps the dollar and can press gold.
+Coming up: FOMC Meeting Minutes on Thursday 31 December 00:00 Pakistan time. Tough talk on inflation would hurt gold, a softer tone would help it.
+Coming up: Unemployment Claims on Thursday 31 December 18:30 Pakistan time. Strong jobs hurt gold, weak jobs help.
